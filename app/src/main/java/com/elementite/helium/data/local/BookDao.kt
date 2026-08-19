@@ -85,6 +85,23 @@ interface BookDao {
     @Query("UPDATE books SET cover_file_name = :coverFileName WHERE id = :bookId")
     suspend fun updateCover(bookId: String, coverFileName: String)
 
+    @Query(
+        """
+        UPDATE books
+        SET locator = :locator,
+            progress = :progress,
+            reading_status = 1,
+            last_opened_at = :openedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateReadingProgress(
+        bookId: String,
+        locator: String,
+        progress: Double,
+        openedAt: Long
+    )
+
     @Query("DELETE FROM books WHERE id = :id")
     suspend fun deleteById(id: String)
 }

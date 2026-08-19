@@ -28,7 +28,15 @@ class EpubPathHandler(
         val input = contentResolver.openInputStream(uri) ?: return null
 
         return WebResourceResponse(
-            "application/epub+zip", null, input
+            "application/epub+zip",
+            null,
+            200,
+            "OK",
+            mapOf(
+                "Access-Control-Allow-Origin" to "https://appassets.androidplatform.net",
+                "Cache-Control" to "no-store"
+            ),
+            input
         )
     }
 }

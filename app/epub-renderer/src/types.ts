@@ -1,0 +1,21 @@
+export interface ParsedEpubMetadata {
+  title: string | null;
+  creator: unknown;
+  language: string | null;
+  identifier: string | null;
+  description: string | null;
+  publisher: string | null;
+  raw: Record<string, unknown>;
+}
+
+export interface HeliumAndroidBridge {
+  onReady(): void;
+  onMetadataSuccess(requestId: string, json: string): void;
+  onMetadataError(requestId: string, code: string, message: string): void;
+}
+
+export interface HeliumReaderBridge {
+  onBookReady(): void;
+  onRelocated(locator: string, progress: number): void;
+  onReaderError(code: string, message: string): void;
+}

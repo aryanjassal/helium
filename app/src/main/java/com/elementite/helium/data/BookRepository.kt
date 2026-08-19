@@ -121,6 +121,15 @@ class BookRepository(
         bookDao.updateCover(bookId, coverFileName)
     }
 
+    suspend fun updateReadingProgress(bookId: String, locator: String, progress: Double) {
+        bookDao.updateReadingProgress(
+            bookId = bookId,
+            locator = locator,
+            progress = progress.coerceIn(0.0, 1.0),
+            openedAt = System.currentTimeMillis()
+        )
+    }
+
     suspend fun markSourceUnavailable(uri: String, availability: SourceAvailability) {
         sourceDao.updateAvailability(
             uri = uri,

@@ -58,6 +58,7 @@ fun LibraryScreen(
     onQueryChange: (String) -> Unit,
     onImportEpubs: (List<android.net.Uri>) -> Unit,
     onMessageShown: () -> Unit,
+    onOpenBook: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -99,7 +100,7 @@ fun LibraryScreen(
             )
 
             when {
-                uiState.books.isNotEmpty() -> BookGrid(uiState.books)
+                uiState.books.isNotEmpty() -> BookGrid(uiState.books, onOpenBook)
                 uiState.query.isNotBlank() -> EmptyLibrary("No books match your search")
                 else -> EmptyLibrary("Import an EPUB to add it to your library")
             }
@@ -108,7 +109,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun BookGrid(books: List<Book>) {
+private fun BookGrid(books: List<Book>, onOpenBook: (String) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 140.dp),
         modifier = Modifier.fillMaxSize(),
@@ -117,7 +118,7 @@ private fun BookGrid(books: List<Book>) {
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         items(items = books, key = { book -> book.id }) { book ->
-            BookCard(book = book)
+            BookCard(book = book, onClick = { onOpenBook(book.id) })
         }
     }
 }
@@ -136,7 +137,7 @@ private fun EmptyLibrary(message: String) {
 }
 
 @Composable
-private fun BookCard(book: Book, modifier: Modifier = Modifier) {
+private fun BookCard(book: Book, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val cover = remember(book.coverFileName) {
         book.coverFileName?.let { fileName ->
@@ -148,6 +149,7 @@ private fun BookCard(book: Book, modifier: Modifier = Modifier) {
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(
+            onClick = onClick,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)

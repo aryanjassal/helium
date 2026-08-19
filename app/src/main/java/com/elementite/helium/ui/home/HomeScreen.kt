@@ -48,6 +48,7 @@ fun HomeScreen(
     uiState: HomeUiState,
     onQueryChange: (String) -> Unit,
     onViewAll: () -> Unit,
+    onOpenBook: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -84,10 +85,12 @@ fun HomeScreen(
                 modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 ContinueReadingSection(
-                    startedBooks = uiState.continueReading, onViewAll = onViewAll
+                    startedBooks = uiState.continueReading, onViewAll = onViewAll,
+                    onOpenBook = onOpenBook
                 )
                 NewBooksSection(
-                    newBooks = uiState.newBooks, onViewAll = onViewAll
+                    newBooks = uiState.newBooks, onViewAll = onViewAll,
+                    onOpenBook = onOpenBook
                 )
             }
         }
@@ -97,7 +100,8 @@ fun HomeScreen(
 
 @Composable
 private fun ContinueReadingSection(
-    startedBooks: List<Book>, onViewAll: () -> Unit, modifier: Modifier = Modifier
+    startedBooks: List<Book>, onViewAll: () -> Unit, onOpenBook: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
@@ -119,7 +123,9 @@ private fun ContinueReadingSection(
             ) {
                 items(
                     items = startedBooks,
-                    key = { book -> book.id }) { book -> BookCard(book = book) }
+                    key = { book -> book.id }) { book ->
+                    BookCard(book = book, onClick = { onOpenBook(book.id) })
+                }
 
                 item(key = "view-all") {
                     ViewAllCard(onClick = onViewAll)
@@ -132,7 +138,8 @@ private fun ContinueReadingSection(
 
 @Composable
 private fun NewBooksSection(
-    newBooks: List<Book>, onViewAll: () -> Unit, modifier: Modifier = Modifier
+    newBooks: List<Book>, onViewAll: () -> Unit, onOpenBook: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
@@ -157,7 +164,9 @@ private fun NewBooksSection(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 items(
-                    items = newBooks, key = { book -> book.id }) { book -> BookCard(book = book) }
+                    items = newBooks, key = { book -> book.id }) { book ->
+                    BookCard(book = book, onClick = { onOpenBook(book.id) })
+                }
 
                 item(key = "view-all") {
                     ViewAllCard(onClick = onViewAll)
@@ -168,7 +177,7 @@ private fun NewBooksSection(
 }
 
 @Composable
-private fun BookCard(book: Book, modifier: Modifier = Modifier) {
+private fun BookCard(book: Book, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val percentage = (book.progress * 100).roundToInt().coerceIn(0, 100)
 
     val context = LocalContext.current
@@ -182,6 +191,7 @@ private fun BookCard(book: Book, modifier: Modifier = Modifier) {
 
     Column(modifier = modifier.width(180.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(
+            onClick = onClick,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)

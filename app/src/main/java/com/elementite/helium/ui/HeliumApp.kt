@@ -3,6 +3,10 @@ package com.elementite.helium.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
@@ -18,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -29,6 +34,9 @@ import com.elementite.helium.ui.home.HomeScreen
 import com.elementite.helium.ui.home.HomeViewModel
 import com.elementite.helium.ui.library.LibraryScreen
 import com.elementite.helium.ui.library.LibraryViewModel
+import com.elementite.helium.ui.reader.ReaderScreen
+import com.elementite.helium.ui.reader.ReaderViewModel
+import kotlinx.coroutines.delay
 
 private enum class AppDestination(
     val label: String,
@@ -43,8 +51,11 @@ private enum class AppDestination(
 @Composable
 fun HeliumApp(
     bookRepository: BookRepository,
-    importQueue: EpubImportQueue
+    importQueue: EpubImportQueue,
+    onVolumeHandlerChange: (((Boolean) -> Unit)?) -> Unit
 ) {
+    var readerBookId by rememberSaveable { mutableStateOf<String?>(null) }
+    var readerVisible by rememberSaveable { mutableStateOf(false) }
     var currentDestination by rememberSaveable {
         mutableStateOf(AppDestination.Home)
     }
@@ -64,7 +75,18 @@ fun HeliumApp(
 
     val libraryUiState by libraryViewModel.uiState.collectAsStateWithLifecycle()
 
-    Scaffold(
+    LaunchedEffect(readerBookId) {
+        if (readerBookId != null) readerVisible = true
+    }
+    LaunchedEffect(readerVisible) {
+        if (!readerVisible && readerBookId != null) {
+            delay(320)
+            readerBookId = null
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+      Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
             NavigationBar {
@@ -96,6 +118,10 @@ fun HeliumApp(
                     onViewAll = {
                         currentDestination = AppDestination.Library
                     },
+                    onOpenBook = {
+                        readerVisible = false
+                        readerBookId = it
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -106,6 +132,10 @@ fun HeliumApp(
                     onQueryChange = libraryViewModel::setQuery,
                     onImportEpubs = libraryViewModel::importEpubs,
                     onMessageShown = libraryViewModel::clearMessage,
+                    onOpenBook = {
+                        readerVisible = false
+                        readerBookId = it
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -124,6 +154,38 @@ fun HeliumApp(
                 )
             }
         }
+      }
+
+      val bookId = readerBookId
+      if (bookId != null) {
+          val readerViewModel: ReaderViewModel = viewModel(
+              key = "reader-$bookId",
+              factory = ReaderViewModel.factory(bookId, bookRepository)
+          )
+          val readerUiState by readerViewModel.uiState.collectAsStateWithLifecycle()
+          AnimatedVisibility(
+              visible = readerVisible,
+              modifier = Modifier.fillMaxSize(),
+              enter = slideInHorizontally(
+                  initialOffsetX = { it },
+                  animationSpec = tween(320)
+              ),
+              exit = slideOutHorizontally(
+                  targetOffsetX = { it },
+                  animationSpec = tween(320)
+              )
+          ) {
+              ReaderScreen(
+                  uiState = readerUiState,
+                  onBack = { readerVisible = false },
+                  onReady = readerViewModel::markReady,
+                  onRelocated = readerViewModel::updateLocation,
+                  onError = readerViewModel::reportError,
+                  onVolumeHandlerChange = onVolumeHandlerChange,
+                  modifier = Modifier.fillMaxSize()
+              )
+          }
+      }
     }
 }
 
