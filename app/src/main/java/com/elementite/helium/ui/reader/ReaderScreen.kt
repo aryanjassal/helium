@@ -1,21 +1,28 @@
 package com.elementite.helium.ui.reader
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -43,15 +50,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.elementite.helium.data.reader.EpubReaderEngine
-import kotlin.math.abs
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 @Composable
 fun ReaderScreen(
@@ -63,7 +70,6 @@ fun ReaderScreen(
     onVolumeHandlerChange: (((Boolean) -> Unit)?) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
     val book = uiState.book
     if (book == null) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -78,6 +84,24 @@ fun ReaderScreen(
     val accentColor = MaterialTheme.colorScheme.primary.toCssHex()
     var rendererReady by remember(book.id, backgroundColor, foregroundColor, accentColor) {
         mutableStateOf(false)
+    }
+    var controlsVisible by remember(book.id) { mutableStateOf(false) }
+    BackHandler {
+        if (controlsVisible) controlsVisible = false else onBack()
+    }
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowInsetsControllerCompat(it, view) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    androidx.compose.runtime.LaunchedEffect(view, controlsVisible) {
+        val window = view.context.findActivity()?.window ?: return@LaunchedEffect
+        val controller = WindowInsetsControllerCompat(window, view)
+        if (controlsVisible) controller.show(WindowInsetsCompat.Type.systemBars())
+        else controller.hide(WindowInsetsCompat.Type.systemBars())
     }
     val engine = remember(book.id, backgroundColor, foregroundColor, accentColor) {
         EpubReaderEngine(
@@ -94,6 +118,9 @@ fun ReaderScreen(
                 }
                 override fun onRelocated(locator: String, progress: Double) =
                     onRelocated(locator, progress)
+                override fun onToggleControls() {
+                    controlsVisible = !controlsVisible
+                }
                 override fun onError(message: String) = onError(message)
             }
         )
@@ -106,7 +133,6 @@ fun ReaderScreen(
         }
     }
 
-    var controlsVisible by remember { mutableStateOf(false) }
     val cover = remember(book.coverFileName) {
         book.coverFileName?.let { name ->
             BitmapFactory.decodeFile(context.filesDir.resolve("covers").resolve(name).absolutePath)
@@ -119,6 +145,7 @@ fun ReaderScreen(
             factory = { engine.webView },
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.displayCutout)
                 .onSizeChanged { size ->
                     if (size.width > 0 && size.height > 0) engine.resize()
                 }
@@ -169,34 +196,28 @@ fun ReaderScreen(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(engine) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        var horizontalMovement = 0f
-                        do {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.first()
-                            horizontalMovement += change.positionChange().x
-                            if (abs(horizontalMovement) > 24.dp.toPx()) change.consume()
-                        } while (event.changes.any { it.pressed })
+        AnimatedVisibility(
+            visible = controlsVisible,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.16f))
+                    .clickable { controlsVisible = false }
+            )
+        }
 
-                        when {
-                            horizontalMovement < -80.dp.toPx() -> engine.next()
-                            horizontalMovement > 80.dp.toPx() -> engine.previous()
-                            down.position.x < size.width / 3f -> engine.previous()
-                            down.position.x > size.width * 2f / 3f -> engine.next()
-                            else -> controlsVisible = !controlsVisible
-                        }
-                    }
-                }
-        )
-
-        if (controlsVisible) {
+        AnimatedVisibility(
+            visible = controlsVisible,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically(tween(240)) { -it },
+            exit = slideOutVertically(tween(220)) { -it }
+        ) {
             Surface(
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clickable { controlsVisible = false },
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shadowElevation = 4.dp
@@ -215,9 +236,16 @@ fun ReaderScreen(
                     }
                 }
             }
+        }
 
+        AnimatedVisibility(
+            visible = controlsVisible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(240)) { it },
+            exit = slideOutVertically(tween(220)) { it }
+        ) {
             Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clickable { controlsVisible = false },
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shadowElevation = 4.dp
@@ -238,3 +266,9 @@ fun ReaderScreen(
 }
 
 private fun Color.toCssHex(): String = String.format("#%06X", toArgb() and 0xFFFFFF)
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

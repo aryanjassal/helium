@@ -1,13 +1,13 @@
 import type { Book } from "@likecoin/epub-ts";
-import type { PagePosition, ViewportSize} fro "./page-carousel";
+import type { PublicationLocation, ViewportSize } from "./reader-viewport";
 
 import ePub, { EpubCFI } from "@likecoin/epub-ts";
 import { debugLog } from "./debug";
 import { errorCode } from "./errors";
-import { EpubPageSource } from "./epub-page-source";
-import { PageCarousel } from "./page-carousel";
+import { EpubPublication } from "./epub-publication";
+import { ReaderViewport } from "./reader-viewport";
 
-let carousel: PageCarousel | null = null;
+let readerViewport: ReaderViewport | null = null;
 let activeBook: Book | null = null;
 let currentBackground = "#121212";
 
@@ -25,11 +25,11 @@ export async function openBook(
     activeBook = ePub(await loadBookBytes(url));
     await activeBook.opened;
     await activeBook.replacementsReady;
+    await activeBook.locations.generate(1000);
 
-    const source = new EpubPageSource(activeBook, background, foreground, accent);
-    await source.prepare(size);
-    carousel = new PageCarousel(requireViewer(), size, source);
-    await carousel.initialize(parseLocator(locator));
+    const publication = new EpubPublication(activeBook, background, foreground, accent);
+    readerViewport = new ReaderViewport(requireViewer(), size, publication);
+    await readerViewport.open(parseLocator(locator));
     window.HeliumReader?.onBookReady();
   } catch (error) {
     debugLog("open-book-error", error instanceof Error ? error.stack ?? error.message : error);
@@ -65,28 +65,26 @@ async function loadBookBytes(url: string): Promise<ArrayBuffer> {
 }
 
 export async function nextPage(): Promise<void> {
-  await carousel?.next();
+  await readerViewport?.next();
 }
 
 export async function previousPage(): Promise<void> {
-  await carousel?.previous();
+  await readerViewport?.previous();
 }
 
 export function resizeReader(): void {
-  carousel?.resize(applyMeasuredLayout());
+  readerViewport?.resize(applyMeasuredLayout());
 }
 
 export function closeBook(): void {
-  carousel?.destroy();
-  carousel = null;
+  readerViewport?.destroy();
+  readerViewport = null;
   activeBook?.destroy();
   activeBook = null;
   document.getElementById("viewer")?.replaceChildren();
 }
 
-function parseLocator(locator: string | null): PagePosition {
-  const direct = locator?.match(/^helium:(\d+):(\d+)$/);
-  if (direct) return { section: Number(direct[1]), page: Number(direct[2]) };
+function parseLocator(locator: string | null): PublicationLocation {
   if (locator?.startsWith("epubcfi(")) {
     try {
       return { section: new EpubCFI(locator).spinePos, page: 0, cfi: locator };
@@ -95,14 +93,6 @@ function parseLocator(locator: string | null): PagePosition {
     }
   }
   return { section: 0, page: 0 };
-}
-
-export function showDiagnosticPattern(
-  background: string,
-  foreground: string,
-  accent: string,
-): void {
-  void openBook("", null, background, foreground, accent);
 }
 
 function applyMeasuredLayout(): ViewportSize {

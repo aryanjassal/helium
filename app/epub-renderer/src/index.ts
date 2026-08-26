@@ -8,7 +8,6 @@ import {
   openBook,
   previousPage,
   resizeReader,
-  showDiagnosticPattern,
 } from "./reader";
 
 declare global {
@@ -25,7 +24,6 @@ declare global {
       nextPage: typeof nextPage;
       previousPage: typeof previousPage;
       resizeReader: typeof resizeReader;
-      showDiagnosticPattern: typeof showDiagnosticPattern;
       closeBook: typeof closeBook;
     };
   }
@@ -41,7 +39,6 @@ window.HeliumEpub = {
   nextPage,
   previousPage,
   resizeReader,
-  showDiagnosticPattern,
   closeBook,
 };
 

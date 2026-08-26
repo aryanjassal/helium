@@ -28,6 +28,7 @@ class EpubReaderEngine(
     interface Listener {
         fun onReady()
         fun onRelocated(locator: String, progress: Double)
+        fun onToggleControls()
         fun onError(message: String)
     }
 
@@ -113,6 +114,11 @@ class EpubReaderEngine(
         @JavascriptInterface
         fun onRelocated(locator: String, progress: Double) = webView.post {
             listener.onRelocated(locator, progress.coerceIn(0.0, 1.0))
+        }
+
+        @JavascriptInterface
+        fun onToggleControls() = webView.post {
+            listener.onToggleControls()
         }
 
         @JavascriptInterface

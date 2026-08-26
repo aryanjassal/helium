@@ -4,9 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
@@ -56,6 +59,7 @@ fun HeliumApp(
 ) {
     var readerBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var readerVisible by rememberSaveable { mutableStateOf(false) }
+    var readerSession by rememberSaveable { mutableStateOf(0) }
     var currentDestination by rememberSaveable {
         mutableStateOf(AppDestination.Home)
     }
@@ -110,7 +114,26 @@ fun HeliumApp(
             }
         }
     ) { innerPadding ->
-        when (currentDestination) {
+        AnimatedContent(
+            targetState = currentDestination,
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            transitionSpec = {
+                val direction = if (targetState.ordinal > initialState.ordinal) {
+                    AnimatedContentTransitionScope.SlideDirection.Left
+                } else {
+                    AnimatedContentTransitionScope.SlideDirection.Right
+                }
+                slideIntoContainer(
+                    towards = direction,
+                    animationSpec = tween(300)
+                ) togetherWith slideOutOfContainer(
+                    towards = direction,
+                    animationSpec = tween(300)
+                )
+            },
+            label = "app-destination"
+        ) { destination ->
+        when (destination) {
             AppDestination.Home -> {
                 HomeScreen(
                     uiState = homeUiState,
@@ -120,9 +143,10 @@ fun HeliumApp(
                     },
                     onOpenBook = {
                         readerVisible = false
+                        readerSession += 1
                         readerBookId = it
                     },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -134,32 +158,34 @@ fun HeliumApp(
                     onMessageShown = libraryViewModel::clearMessage,
                     onOpenBook = {
                         readerVisible = false
+                        readerSession += 1
                         readerBookId = it
                     },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
             AppDestination.Statistics -> {
                 PlaceholderScreen(
                     title = "Statistics",
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
             AppDestination.Settings -> {
                 PlaceholderScreen(
                     title = "Settings",
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
+        }
         }
       }
 
       val bookId = readerBookId
       if (bookId != null) {
           val readerViewModel: ReaderViewModel = viewModel(
-              key = "reader-$bookId",
+              key = "reader-$bookId-$readerSession",
               factory = ReaderViewModel.factory(bookId, bookRepository)
           )
           val readerUiState by readerViewModel.uiState.collectAsStateWithLifecycle()

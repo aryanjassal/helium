@@ -17,5 +17,6 @@ export interface HeliumAndroidBridge {
 export interface HeliumReaderBridge {
   onBookReady(): void;
   onRelocated(locator: string, progress: number): void;
+  onToggleControls(): void;
   onReaderError(code: string, message: string): void;
 }

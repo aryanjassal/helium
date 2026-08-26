@@ -3,6 +3,8 @@ package com.elementite.helium.ui.home
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,7 +84,11 @@ fun HomeScreen(
 //                else -> EmptyLibrary("Import an EPUB to add it to your library")
 //            }
             Column(
-                modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 ContinueReadingSection(
                     startedBooks = uiState.continueReading, onViewAll = onViewAll,

@@ -9,8 +9,6 @@ import com.elementite.helium.data.BookRepository
 import com.elementite.helium.model.Book
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 data class ReaderUiState(
@@ -24,7 +22,6 @@ class ReaderViewModel(
     private val bookId: String,
     private val repository: BookRepository
 ) : ViewModel() {
-    private var saveLocationJob: Job? = null
     private val mutableUiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = mutableUiState
 
@@ -49,9 +46,7 @@ class ReaderViewModel(
 
     fun updateLocation(locator: String, progress: Double) {
         mutableUiState.value = mutableUiState.value.copy(progress = progress.coerceIn(0.0, 1.0))
-        saveLocationJob?.cancel()
-        saveLocationJob = viewModelScope.launch {
-            delay(400)
+        viewModelScope.launch {
             repository.updateReadingProgress(bookId, locator, progress)
         }
     }
