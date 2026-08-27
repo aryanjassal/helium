@@ -5,6 +5,7 @@ export interface ParsedEpubMetadata {
   identifier: string | null;
   description: string | null;
   publisher: string | null;
+  series: Array<{ name: string; position: number | null }>;
   raw: Record<string, unknown>;
 }
 

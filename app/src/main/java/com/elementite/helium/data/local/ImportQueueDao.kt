@@ -61,6 +61,12 @@ interface ImportQueueDao {
     @Query("SELECT COUNT(*) FROM import_queue WHERE stage IN (0, 1, 2)")
     fun observePendingCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM import_queue WHERE stage IN (0, 1)")
+    fun observeMetadataPendingCount(): Flow<Int>
+
+    @Query("SELECT book_id FROM import_queue WHERE stage = 2 AND book_id IS NOT NULL")
+    fun observeCoverBookIds(): Flow<List<String>>
+
     @Query("SELECT * FROM import_queue WHERE stage = 4 ORDER BY updated_at DESC LIMIT 1")
     fun observeLatestFailure(): Flow<ImportQueueEntity?>
 

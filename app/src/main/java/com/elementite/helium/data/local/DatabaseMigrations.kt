@@ -3,6 +3,32 @@ package com.elementite.helium.data.local
 import androidx.room3.migration.Migration
 import androidx.sqlite.execSQL
 
+val MIGRATION_3_4 = Migration(3, 4) { database ->
+    val now = System.currentTimeMillis()
+
+    // Series metadata was not extracted when version 3 books were imported.
+    // Re-run metadata extraction through the durable queue so existing books
+    // receive the same metadata as newly imported books.
+    database.execSQL(
+        """
+        UPDATE import_queue
+        SET stage = 0, book_id = NULL, error_code = NULL,
+            error_message = NULL, updated_at = $now
+        WHERE stage = 3
+        """.trimIndent()
+    )
+    database.execSQL(
+        """
+        INSERT OR IGNORE INTO import_queue (
+            id, source_uri, stage, book_id, error_code, error_message,
+            created_at, updated_at
+        )
+        SELECT 'series-metadata-' || id, uri, 0, NULL, NULL, NULL, $now, $now
+        FROM book_sources
+        """.trimIndent()
+    )
+}
+
 val MIGRATION_2_3 = Migration(2, 3) { database ->
     database.execSQL(
         """

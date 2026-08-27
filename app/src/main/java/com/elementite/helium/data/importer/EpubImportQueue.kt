@@ -12,6 +12,7 @@ import com.elementite.helium.data.local.ImportQueueEntity
 import com.elementite.helium.data.local.ImportStage
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 class EpubImportQueue(
     private val context: Context,
@@ -19,6 +20,8 @@ class EpubImportQueue(
     private val queueDao: ImportQueueDao
 ) {
     val pendingCount: Flow<Int> = queueDao.observePendingCount()
+    val metadataPendingCount: Flow<Int> = queueDao.observeMetadataPendingCount()
+    val coverBookIds: Flow<Set<String>> = queueDao.observeCoverBookIds().map { it.toSet() }
     val latestFailure: Flow<ImportQueueEntity?> = queueDao.observeLatestFailure()
 
     suspend fun enqueue(uris: List<Uri>) {

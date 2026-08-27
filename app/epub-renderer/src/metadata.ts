@@ -11,6 +11,9 @@ export async function parseMetadata(data: ArrayBuffer): Promise<ParsedEpubMetada
   try {
     await book.opened;
     const metadata = (await book.loaded.metadata) as unknown as Record<string, unknown>;
+    const packageDocument = book.path
+      ? await book.load(book.path.toString()) as Document
+      : null;
     return {
       title: stringOrNull(metadata.title),
       creator: metadata.creator ?? null,
@@ -18,6 +21,7 @@ export async function parseMetadata(data: ArrayBuffer): Promise<ParsedEpubMetada
       identifier: stringOrNull(metadata.identifier),
       description: stringOrNull(metadata.description),
       publisher: stringOrNull(metadata.publisher),
+      series: packageDocument ? parseSeries(packageDocument) : [],
       raw: JSON.parse(JSON.stringify(metadata)) as Record<string, unknown>,
     };
   } finally {
@@ -58,6 +62,7 @@ export async function parseMetadataForAndroid(requestId: string, url: string): P
       language: result.language,
       description: result.description,
       publisher: result.publisher,
+      series: result.series,
       raw: result,
     }));
   } catch (error) {
@@ -67,4 +72,64 @@ export async function parseMetadataForAndroid(requestId: string, url: string): P
       error instanceof Error ? error.message : String(error),
     );
   }
+}
+
+function metadataElements(document: Document): Element[] {
+  return Array.from(document.getElementsByTagName("*")).filter(
+    (element) => element.localName.toLowerCase() === "meta",
+  );
+}
+
+function metadataValue(element: Element): string | null {
+  return stringOrNull(element.getAttribute("content")) ?? stringOrNull(element.textContent);
+}
+
+function normalizedAttribute(element: Element, name: string): string | null {
+  return stringOrNull(element.getAttribute(name))?.toLowerCase() ?? null;
+}
+
+export function parseSeries(document: Document): Array<{ name: string; position: number | null }> {
+  const metadata = metadataElements(document);
+  const calibreNameElement = metadata.find(
+    (element) => normalizedAttribute(element, "name") === "calibre:series",
+  );
+  const calibrePositionElement = metadata.find(
+    (element) => normalizedAttribute(element, "name") === "calibre:series_index",
+  );
+  const calibreName = calibreNameElement ? metadataValue(calibreNameElement) : null;
+  const calibrePosition = Number(calibrePositionElement ? metadataValue(calibrePositionElement) : null);
+  const results: Array<{ name: string; position: number | null }> = [];
+  if (calibreName) {
+    results.push({
+      name: calibreName,
+      position: calibrePositionElement && Number.isFinite(calibrePosition) ? calibrePosition : null,
+    });
+  }
+
+  metadata.filter(
+    (element) => normalizedAttribute(element, "property") === "belongs-to-collection",
+  ).forEach((meta) => {
+    const name = metadataValue(meta);
+    if (!name) return;
+    const id = meta.id;
+    const refinement = id
+      ? metadata.filter((item) => item.getAttribute("refines")?.trim() === `#${id}`)
+      : [];
+    const collectionTypeElement = refinement.find(
+      (item) => normalizedAttribute(item, "property") === "collection-type",
+    );
+    const collectionType = collectionTypeElement ? metadataValue(collectionTypeElement)?.toLowerCase() : null;
+    if (collectionType && collectionType !== "series") return;
+    const positionElement = refinement.find(
+      (item) => normalizedAttribute(item, "property") === "group-position",
+    );
+    const positionValue = Number(positionElement ? metadataValue(positionElement) : null);
+    results.push({
+      name,
+      position: positionElement && Number.isFinite(positionValue) ? positionValue : null,
+    });
+  });
+  return results.filter((series, index) =>
+    results.findIndex((candidate) => candidate.name.toLowerCase() === series.name.toLowerCase()) === index
+  );
 }

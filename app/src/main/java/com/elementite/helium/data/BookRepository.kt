@@ -8,10 +8,13 @@ import com.elementite.helium.data.local.AuthorEntity
 import com.elementite.helium.data.local.BookAuthorEntity
 import com.elementite.helium.data.local.BookDao
 import com.elementite.helium.data.local.BookEntity
+import com.elementite.helium.data.local.BookSeriesEntity
 import com.elementite.helium.data.local.BookSourceDao
 import com.elementite.helium.data.local.BookSourceEntity
 import com.elementite.helium.data.local.HeliumDatabase
 import com.elementite.helium.data.local.SourceAvailability
+import com.elementite.helium.data.local.SeriesDao
+import com.elementite.helium.data.local.SeriesEntity
 import com.elementite.helium.model.Book
 import com.elementite.helium.model.ReadingStatus
 import java.util.UUID
@@ -22,6 +25,7 @@ class BookRepository(
     private val database: HeliumDatabase,
     private val bookDao: BookDao,
     private val authorDao: AuthorDao,
+    private val seriesDao: SeriesDao,
     private val sourceDao: BookSourceDao
 ) {
     val books: Flow<List<Book>> = bookDao.observeAll().map { records ->
@@ -76,6 +80,7 @@ class BookRepository(
                 coverFileName = null
             )
             authorDao.deleteBookAuthors(bookId)
+            seriesDao.deleteBookSeries(bookId)
         }
 
         sourceDao.upsert(
@@ -112,6 +117,13 @@ class BookRepository(
                     position = position
                 )
             )
+        }
+
+        metadata.series.forEach { importedSeries ->
+            val normalizedName = importedSeries.name.trim().lowercase()
+            val seriesId = seriesDao.getByNormalizedName(normalizedName)?.id
+                ?: seriesDao.insert(SeriesEntity(name = importedSeries.name.trim(), normalizedName = normalizedName))
+            seriesDao.upsertBookSeries(BookSeriesEntity(bookId, seriesId, importedSeries.position))
         }
 
         bookId

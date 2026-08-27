@@ -6,6 +6,8 @@ data class ParsedEpubAuthor(
     val name: String
 )
 
+data class ParsedEpubSeries(val name: String, val position: Double?)
+
 data class ParsedEpubMetadata(
     val title: String?,
     val authors: List<ParsedEpubAuthor>,
@@ -13,6 +15,7 @@ data class ParsedEpubMetadata(
     val language: String?,
     val description: String?,
     val publisher: String?,
+    val series: List<ParsedEpubSeries>,
     val rawJson: String
 ) {
     companion object {
@@ -32,6 +35,14 @@ data class ParsedEpubMetadata(
                     }
                 }
             }
+            val seriesJson = root.optJSONArray("series")
+            val series = buildList {
+                if (seriesJson != null) for (index in 0 until seriesJson.length()) {
+                    val item = seriesJson.optJSONObject(index) ?: continue
+                    val name = item.optString("name").trim()
+                    if (name.isNotEmpty()) add(ParsedEpubSeries(name, item.optDouble("position").takeUnless { it.isNaN() }))
+                }
+            }
 
             return ParsedEpubMetadata(
                 title = root.optionalString("title"),
@@ -40,6 +51,7 @@ data class ParsedEpubMetadata(
                 language = root.optionalString("language"),
                 description = root.optionalString("description"),
                 publisher = root.optionalString("publisher"),
+                series = series,
                 rawJson = root.optJSONObject("raw")?.toString() ?: "{}",
             )
         }

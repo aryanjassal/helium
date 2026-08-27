@@ -6,6 +6,7 @@ import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.elementite.helium.data.BookRepository
 import com.elementite.helium.data.local.HeliumDatabase
 import com.elementite.helium.data.local.MIGRATION_2_3
+import com.elementite.helium.data.local.MIGRATION_3_4
 import com.elementite.helium.data.importer.EpubImportQueue
 
 class HeliumApplication : Application() {
@@ -15,7 +16,7 @@ class HeliumApplication : Application() {
             name = "helium.db"
         )
             .setDriver(AndroidSQLiteDriver())
-            .addMigrations(MIGRATION_2_3)
+            .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
             // Version 1 contained only temporary sample data and is incompatible
             // with the normalized library schema introduced in version 2.
             .fallbackToDestructiveMigrationFrom(true, 1)
@@ -27,6 +28,7 @@ class HeliumApplication : Application() {
             database = database,
             bookDao = database.bookDao(),
             authorDao = database.authorDao(),
+            seriesDao = database.seriesDao(),
             sourceDao = database.bookSourceDao()
         )
     }

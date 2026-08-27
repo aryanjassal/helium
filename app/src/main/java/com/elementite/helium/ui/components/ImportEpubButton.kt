@@ -12,19 +12,14 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun ImportEpubButton(
-    isImporting: Boolean,
+    isReadingMetadata: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     FloatingActionButton(
-//        onClick = {
-//            if (!isImporting) {
-//                picker.launch(arrayOf("application/epub+zip"))
-//            }
-//        }) {
         onClick = onClick
     ) {
-        if (isImporting) {
+        if (isReadingMetadata) {
             CircularProgressIndicator(
                 modifier = modifier.padding(12.dp), strokeWidth = 2.dp
             )

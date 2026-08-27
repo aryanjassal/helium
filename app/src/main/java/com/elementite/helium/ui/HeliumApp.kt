@@ -137,7 +137,16 @@ fun HeliumApp(
             AppDestination.Home -> {
                 HomeScreen(
                     uiState = homeUiState,
-                    onQueryChange = homeViewModel::setQuery,
+                    searchQuery = libraryUiState.query,
+                    searchResults = libraryUiState.searchResults,
+                    onQueryChange = libraryViewModel::setQuery,
+                    onSearchResult = { bookId ->
+                        libraryViewModel.focusBook(bookId)
+                        currentDestination = AppDestination.Library
+                    },
+                    isReadingMetadata = libraryUiState.isReadingMetadata,
+                    coverLoadingBookIds = libraryUiState.coverLoadingBookIds,
+                    onImportEpubs = libraryViewModel::importEpubs,
                     onViewAll = {
                         currentDestination = AppDestination.Library
                     },
@@ -154,6 +163,15 @@ fun HeliumApp(
                 LibraryScreen(
                     uiState = libraryUiState,
                     onQueryChange = libraryViewModel::setQuery,
+                    onSearchResult = libraryViewModel::focusBook,
+                    onSortChange = libraryViewModel::setSort,
+                    onDisplayModeChange = libraryViewModel::setDisplayMode,
+                    onGroupingChange = libraryViewModel::setGrouping,
+                    onAllBooksStatusToggle = libraryViewModel::toggleAllBookStatus,
+                    onSeriesStatusToggle = libraryViewModel::toggleSeriesStatus,
+                    onOpenSeries = libraryViewModel::openSeries,
+                    onCloseSeries = libraryViewModel::closeSeries,
+                    onHighlightShown = libraryViewModel::clearHighlight,
                     onImportEpubs = libraryViewModel::importEpubs,
                     onMessageShown = libraryViewModel::clearMessage,
                     onOpenBook = {

@@ -1,7 +1,8 @@
 package com.elementite.helium.ui.home
 
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.LocalLibrary
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,45 +29,41 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.elementite.helium.model.Book
 import com.elementite.helium.model.ReadingStatus
 import com.elementite.helium.ui.components.SearchBarLibrary
+import com.elementite.helium.ui.components.ImportEpubButton
+import com.elementite.helium.ui.components.BookCover
 import com.elementite.helium.ui.theme.GoogleSans
 import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
+    searchQuery: String,
+    searchResults: List<Book>,
     onQueryChange: (String) -> Unit,
+    onSearchResult: (String) -> Unit,
+    isReadingMetadata: Boolean,
+    coverLoadingBookIds: Set<String>,
+    onImportEpubs: (List<Uri>) -> Unit,
     onViewAll: () -> Unit,
     onOpenBook: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), onImportEpubs)
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0),
-//        snackbarHost = { SnackbarHost(snackbarHostState) },
-//        floatingActionButton = {
-//            ImportEpubButton(
-//                isImporting = uiState.isImporting,
-//                onClick = {
-//                    if (!uiState.isImporting) {
-//                        picker.launch(arrayOf("application/epub+zip"))
-//                    }
-//                },
-//                modifier = modifier
-//            )
-//        }
+        floatingActionButton = {
+            ImportEpubButton(isReadingMetadata, { picker.launch(arrayOf("application/epub+zip")) })
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -75,14 +71,12 @@ fun HomeScreen(
                 .padding(innerPadding)
         ) {
             SearchBarLibrary(
-                query = uiState.query, onQueryChange = onQueryChange, modifier = Modifier
+                query = searchQuery,
+                results = searchResults,
+                onQueryChange = onQueryChange,
+                onResultClick = { onSearchResult(it.id) },
+                modifier = Modifier
             )
-
-//            when {
-//                uiState.books.isNotEmpty() -> BookGrid(uiState.books)
-//                uiState.query.isNotBlank() -> EmptyLibrary("No books match your search")
-//                else -> EmptyLibrary("Import an EPUB to add it to your library")
-//            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -92,11 +86,11 @@ fun HomeScreen(
             ) {
                 ContinueReadingSection(
                     startedBooks = uiState.continueReading, onViewAll = onViewAll,
-                    onOpenBook = onOpenBook
+                    onOpenBook = onOpenBook, coverLoadingBookIds = coverLoadingBookIds
                 )
                 NewBooksSection(
                     newBooks = uiState.newBooks, onViewAll = onViewAll,
-                    onOpenBook = onOpenBook
+                    onOpenBook = onOpenBook, coverLoadingBookIds = coverLoadingBookIds
                 )
             }
         }
@@ -107,6 +101,7 @@ fun HomeScreen(
 @Composable
 private fun ContinueReadingSection(
     startedBooks: List<Book>, onViewAll: () -> Unit, onOpenBook: (String) -> Unit,
+    coverLoadingBookIds: Set<String>,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -130,7 +125,7 @@ private fun ContinueReadingSection(
                 items(
                     items = startedBooks,
                     key = { book -> book.id }) { book ->
-                    BookCard(book = book, onClick = { onOpenBook(book.id) })
+                    BookCard(book = book, isCoverLoading = book.id in coverLoadingBookIds, onClick = { onOpenBook(book.id) })
                 }
 
                 item(key = "view-all") {
@@ -145,6 +140,7 @@ private fun ContinueReadingSection(
 @Composable
 private fun NewBooksSection(
     newBooks: List<Book>, onViewAll: () -> Unit, onOpenBook: (String) -> Unit,
+    coverLoadingBookIds: Set<String>,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -171,7 +167,7 @@ private fun NewBooksSection(
             ) {
                 items(
                     items = newBooks, key = { book -> book.id }) { book ->
-                    BookCard(book = book, onClick = { onOpenBook(book.id) })
+                    BookCard(book = book, isCoverLoading = book.id in coverLoadingBookIds, onClick = { onOpenBook(book.id) })
                 }
 
                 item(key = "view-all") {
@@ -183,17 +179,8 @@ private fun NewBooksSection(
 }
 
 @Composable
-private fun BookCard(book: Book, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun BookCard(book: Book, isCoverLoading: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val percentage = (book.progress * 100).roundToInt().coerceIn(0, 100)
-
-    val context = LocalContext.current
-    val cover = remember(book.coverFileName) {
-        book.coverFileName?.let { fileName ->
-            BitmapFactory.decodeFile(
-                context.filesDir.resolve("covers").resolve(fileName).absolutePath
-            )?.asImageBitmap()
-        }
-    }
 
     Column(modifier = modifier.width(180.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(
@@ -202,24 +189,7 @@ private fun BookCard(book: Book, onClick: () -> Unit, modifier: Modifier = Modif
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
         ) {
-            if (cover != null) {
-                Image(
-                    bitmap = cover,
-                    contentDescription = "Cover of ${book.title}",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocalLibrary,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
+            BookCover(book, isCoverLoading, Modifier.fillMaxSize())
         }
 
         Text(
