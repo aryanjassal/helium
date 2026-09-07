@@ -3,12 +3,12 @@ package com.elementite.helium.data.importer
 import android.content.Context
 import android.net.Uri
 import android.webkit.JavascriptInterface
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.webkit.RenderProcessGoneDetail
+import android.view.ViewGroup
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewClientCompat
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
@@ -17,6 +17,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import android.webkit.WebResourceResponse
 
 enum class EpubErrorCode {
     INVALID_EPUB,
@@ -33,6 +35,7 @@ class EpubEngineException(
 ) : Exception(message)
 
 class EpubMetadataEngine(context: Context) {
+    private var rendererGone = false
     private val pathHandler = EpubPathHandler(context.contentResolver)
     private val requests = ConcurrentHashMap<String, CompletableDeferred<String>>()
     private val ready = CompletableDeferred<Unit>()
@@ -47,29 +50,24 @@ class EpubMetadataEngine(context: Context) {
         settings.allowContentAccess = false
         addJavascriptInterface(AndroidBridge(), "HeliumAndroid")
 
-        webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                assetLoader.shouldInterceptRequest(request.url)
+        webViewClient = object : WebViewClientCompat() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (request.url.isTrustedRendererUrl()) assetLoader.shouldInterceptRequest(request.url)
+                else WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest
-            ): Boolean = request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
-
-            override fun onReceivedError(
-                view: WebView,
-                request: WebResourceRequest,
-                error: WebResourceError
-            ) {
-                if (request.isForMainFrame) {
-                    failAll(EpubErrorCode.PAGE_LOAD_FAILED, error.description.toString())
-                }
-            }
+            ): Boolean = !request.url.isTrustedRendererUrl()
 
             override fun onRenderProcessGone(
                 view: WebView,
                 detail: RenderProcessGoneDetail
             ): Boolean {
+                rendererGone = true
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.removeJavascriptInterface("HeliumAndroid")
+                view.destroy()
                 failAll(EpubErrorCode.RENDERER_CRASHED, "The EPUB renderer stopped unexpectedly")
                 return true
             }
@@ -126,7 +124,7 @@ class EpubMetadataEngine(context: Context) {
     fun destroy() {
         failAll(EpubErrorCode.RENDERER_CRASHED, "The EPUB renderer was closed")
         webView.removeJavascriptInterface("HeliumAndroid")
-        webView.destroy()
+        if (!rendererGone) webView.destroy()
     }
 
     private fun failAll(code: EpubErrorCode, message: String) {
@@ -157,3 +155,6 @@ class EpubMetadataEngine(context: Context) {
         }
     }
 }
+
+private fun Uri.isTrustedRendererUrl(): Boolean =
+    scheme == "https" && host == WebViewAssetLoader.DEFAULT_DOMAIN

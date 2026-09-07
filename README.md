@@ -11,7 +11,7 @@ The reader, statistics, and settings experiences are still under development.
 - Android Studio with the Android SDK configured
 - Android SDK Platform 37
 - JDK 17 or newer
-- Node.js 20.19 or newer (Node.js 22.12 or newer is recommended)
+- Node.js 22.18+ on the 22.x line, or Node.js 24.11+ (required by the renderer lint tooling)
 - An Android device or emulator running Android 8.0 (API 26) or newer
 
 Android Studio normally creates `local.properties` with the SDK path when the project is opened.
@@ -47,7 +47,59 @@ With Android Debug Bridge available and a device connected, install it with:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## VS Code
+
+Open the repository root in VS Code. On Linux/macOS, the checked-in workflows require
+Python 3, Node.js/npm, the Android SDK, and a JDK. The script respects `JAVA_HOME`,
+otherwise prefers Android Studio's bundled JDK at its standard installation path.
+The Gradle daemon configuration currently requests Java 25.
+
+- **Run and Debug**: select **Android: Build, install and run**, then press **F5**
+  (or **Ctrl+F5**). This builds the debug APK, starts an emulator if needed, waits
+  for boot, installs the APK while preserving app data, and restarts Helium.
+- **Ctrl+Shift+B**: build the debug APK.
+- **Terminal → Run Task**: choose **Android: Sync Gradle dependencies**,
+  **Build debug APK**, **Build, install and run**, **Start emulator**, or **List emulators**.
+  These actions also appear in the Run and Debug dropdown.
+
+The launch entries use VS Code's built-in JavaScript Debug Terminal to invoke the
+workflow; they do not attach a Kotlin/Java debugger to Android.
+Sync configures Gradle and downloads debug compile/runtime dependencies. It does
+not perform Android Studio's IDE model import or configure Kotlin language support.
+
+The SDK is discovered from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `local.properties`,
+or standard SDK directories. Create an AVD once in Android Studio's Device Manager.
+With one running emulator, the script reuses it; with none running and one installed
+AVD, it starts that AVD. If there are multiple choices, select one by setting
+`HELIUM_AVD` in the task's `options.env` or the launch entry's `env`:
+
+```json
+{ "HELIUM_AVD": "Galaxy_S24_Ultra" }
+```
+
+You can also run the same commands in the terminal:
+
+```bash
+python3 scripts/android.py sync
+python3 scripts/android.py build
+python3 scripts/android.py avds
+python3 scripts/android.py emulator --avd Galaxy_S24_Ultra
+python3 scripts/android.py run --avd Galaxy_S24_Ultra
+```
+
+The build runs `npm ci` when renderer dependencies have not been installed by this
+script or its package files change. Emulator boot has a 240-second timeout
+(overridable with `--boot-timeout`); startup output is saved in `build/emulator.log`.
+The emulator stays open after the workflow finishes. These workflows target
+emulators; physical devices are not selected automatically.
+
 ## Local checks
+
+Renderer conventions are enforced by ESLint before every renderer build. Run
+`npm run lint --prefix app/epub-renderer` to check or
+`npm run lint:fix --prefix app/epub-renderer` to apply supported fixes.
+See [renderer conventions](app/epub-renderer/tooling/README.md) for visibility,
+nested function, quote, and type-import rules.
 
 Check the EPUB renderer independently:
 

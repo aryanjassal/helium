@@ -1,0 +1,64 @@
+/*
+ * Book appearance. Edit these settings to change every chapter.
+ * Replace a theme var(...) with a CSS color to override Android's colors.
+ * These variables live inside each book iframe.
+ */
+:root {
+  --book-font-family: Georgia, "Times New Roman", serif;
+  --book-font-size: 18px;
+  --book-line-height: 1.6;
+  --book-text-align: start;
+  --book-letter-spacing: normal;
+  --book-word-spacing: normal;
+  --book-paragraph-spacing: 0.8em;
+  --book-paragraph-indent: 0;
+  --book-gutter: clamp(18px, 5vw, 30px);
+  --book-background: var(--reader-background, #121212);
+  --book-text-color: var(--reader-foreground, #f2f0f4);
+  --book-link-color: var(--reader-accent, #b69df8);
+}
+
+html,
+body {
+  background: var(--book-background) !important;
+  color: var(--book-text-color) !important;
+  font-family: var(--book-font-family) !important;
+  font-size: var(--book-font-size) !important;
+  line-height: var(--book-line-height) !important;
+}
+
+/* Override publisher prose typography while keeping heading sizes and emphasis. */
+body :is(div, p, li, blockquote, dd, dt, figcaption, td, th) {
+  font-size: var(--book-font-size) !important;
+}
+
+body :is(div, p, li, blockquote, dd, dt, figcaption, td, th, span, a, h1, h2, h3, h4, h5, h6) {
+  font-family: var(--book-font-family) !important;
+  line-height: var(--book-line-height) !important;
+  color: var(--book-text-color) !important;
+  background-color: transparent !important;
+}
+
+body,
+body :is(div, p, li, blockquote, dd, dt) {
+  text-align: var(--book-text-align) !important;
+  letter-spacing: var(--book-letter-spacing) !important;
+  word-spacing: var(--book-word-spacing) !important;
+}
+
+body p {
+  margin-block: 0 var(--book-paragraph-spacing) !important;
+  text-indent: var(--book-paragraph-indent) !important;
+}
+
+body :is(a, a *) {
+  color: var(--book-link-color) !important;
+}
+
+body :is(pre, code, kbd, samp),
+body :is(pre, code, kbd, samp) * {
+  font-family: monospace !important;
+  font-size: inherit !important;
+  line-height: normal !important;
+  text-align: start !important;
+}

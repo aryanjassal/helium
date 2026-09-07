@@ -1,0 +1,45 @@
+/* Outer reader document and its three iframe carousel slots. */
+html,
+body,
+#viewer {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--reader-width, 100%);
+  height: var(--reader-height, 100%);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--reader-background, #121212);
+  visibility: visible;
+  opacity: 1;
+}
+
+#helium-page-track {
+  display: flex;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--reader-width) * 3);
+  height: var(--reader-height);
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  transform: translate3d(calc(-1 * var(--reader-width)), 0, 0);
+  will-change: transform;
+}
+
+.helium-page-frame {
+  display: block;
+  flex: 0 0 var(--reader-width);
+  width: var(--reader-width);
+  height: var(--reader-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: transparent;
+  will-change: transform;
+}

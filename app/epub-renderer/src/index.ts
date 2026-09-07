@@ -1,14 +1,19 @@
-import type { HeliumAndroidBridge, HeliumReaderBridge } from "./types";
+import type { HeliumAndroidBridge, HeliumReaderBridge } from './types';
 
-import { parseCoverForAndroid, parseCoverFromUrl } from "./cover";
-import { parseMetadata, parseMetadataForAndroid, parseMetadataFromUrl } from "./metadata";
+import { parseCoverForAndroid, parseCoverFromUrl } from './cover';
+import {
+  parseMetadata,
+  parseMetadataForAndroid,
+  parseMetadataFromUrl,
+} from './metadata';
 import {
   closeBook,
   nextPage,
   openBook,
   previousPage,
   resizeReader,
-} from "./reader";
+  setVolumeDirection,
+} from './reader';
 
 declare global {
   interface Window {
@@ -24,6 +29,7 @@ declare global {
       nextPage: typeof nextPage;
       previousPage: typeof previousPage;
       resizeReader: typeof resizeReader;
+      setVolumeDirection: typeof setVolumeDirection;
       closeBook: typeof closeBook;
     };
   }
@@ -39,8 +45,9 @@ window.HeliumEpub = {
   nextPage,
   previousPage,
   resizeReader,
+  setVolumeDirection,
   closeBook,
 };
 
-window.dispatchEvent(new CustomEvent("helium-epub-ready"));
+window.dispatchEvent(new CustomEvent('helium-epub-ready'));
 window.HeliumAndroid?.onReady();

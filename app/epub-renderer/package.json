@@ -3,14 +3,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "npm run lint && vite build",
     "dev": "vite",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node tests/lint-conventions.test.mjs && node tests/volume-navigation.test.mjs",
+    "lint": "eslint . --max-warnings=0",
+    "lint:fix": "npm run lint -- --fix"
   },
   "dependencies": {
     "@likecoin/epub-ts": "^0.7.1"
   },
   "devDependencies": {
+    "@babel/eslint-parser": "^8.0.1",
+    "@stylistic/eslint-plugin": "^5.10.0",
+    "eslint": "^10.10.0",
     "typescript": "^7.0.2",
     "vite": "^8.2.1"
   }

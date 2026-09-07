@@ -1,0 +1,45 @@
+/* Pagination mechanics. Edit book.css for the book's appearance. */
+:root {
+  color-scheme: light dark;
+}
+
+html {
+  width: var(--reader-width) !important;
+  height: var(--reader-height) !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  touch-action: pan-y pinch-zoom !important;
+}
+
+body {
+  display: block !important;
+  width: var(--reader-width) !important;
+  height: var(--reader-height) !important;
+  margin: 0 !important;
+  padding: var(--book-gutter) !important;
+  box-sizing: border-box !important;
+  overflow: visible !important;
+  column-width: calc(var(--reader-width) - var(--book-gutter) - var(--book-gutter)) !important;
+  column-gap: calc(var(--book-gutter) + var(--book-gutter)) !important;
+  column-fill: auto !important;
+  transform-origin: top left;
+  transition: none;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: pan-y pinch-zoom !important;
+}
+
+img,
+svg,
+video {
+  max-width: 100% !important;
+  max-height: calc(var(--reader-height) - var(--book-gutter) - var(--book-gutter)) !important;
+  object-fit: contain;
+  break-inside: avoid;
+}
+
+pre,
+table {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

@@ -1,34 +1,18 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; frame-src 'self' blob: data:; media-src 'self' blob: data:"
+    />
+    <title>Helium EPUB Engine</title>
+    <link rel="stylesheet" href="./src/styles/reader.css" />
+  </head>
 
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Helium EPUB Engine</title>
-  <style>
-    html, body {
-      position: absolute;
-      inset: 0 auto auto 0;
-      width: 100%;
-      height: 100%;
-      margin: 0;
-      overflow: hidden;
-    }
-    body { background: #121212; }
-    #viewer {
-      position: absolute;
-      left: 0;
-      top: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-    }
-  </style>
-</head>
-
-<body>
-  <div id="viewer"></div>
-  <script type="module" src="./src/index.ts"></script>
-</body>
-
+  <body>
+    <div id="viewer"></div>
+    <script type="module" src="./src/index.ts"></script>
+  </body>
 </html>

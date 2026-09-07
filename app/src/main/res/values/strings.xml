@@ -1,3 +1,46 @@
 <resources>
     <string name="app_name">Helium</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_statistics">Stats</string>
+    <string name="nav_settings">Settings</string>
+    <string name="search_library">Search your library</string>
+    <string name="close_search">Close search</string>
+    <string name="no_search_matches">No close matches</string>
+    <string name="unknown_author">Unknown author</string>
+    <string name="import_epubs">Import EPUBs</string>
+    <string name="cover_of">Cover of %1$s</string>
+    <string name="continue_reading">Continue reading</string>
+    <string name="start_reading">Start reading</string>
+    <string name="new_additions">New additions</string>
+    <string name="new_additions_empty">Books you upload will appear here</string>
+    <string name="view_all">View all</string>
+    <string name="reading_status_planned">Planned</string>
+    <string name="reading_status_reading">Reading</string>
+    <string name="reading_status_completed">Completed</string>
+    <string name="reading_status_dropped">Dropped</string>
+    <string name="reading_progress_percent">%1$d%% complete</string>
+    <string name="all_books">All Books</string>
+    <string name="series">Series</string>
+    <string name="no_books_filtered">No books match these filters</string>
+    <string name="no_series">No series available</string>
+    <string name="empty_library">Import an EPUB to add it to your library</string>
+    <string name="all_series">All series</string>
+    <plurals name="book_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
+    <string name="sort_ascending">A–Z</string>
+    <string name="sort_descending">Z–A</string>
+    <string name="display_tiles">Tiles</string>
+    <string name="display_list">List</string>
+    <string name="filter_status">Status</string>
+    <string name="filter_status_count">Status (%1$d)</string>
+    <string name="reading_status">Reading status</string>
+    <string name="clear_filters">Clear filters</string>
+    <string name="loading_book">Loading book…</string>
+    <string name="back">Back</string>
+    <string name="more_options">More options</string>
+    <string name="book_missing">This book is no longer in the library</string>
+    <string name="epub_access_denied">Android did not grant access to the selected EPUB.</string>
 </resources>

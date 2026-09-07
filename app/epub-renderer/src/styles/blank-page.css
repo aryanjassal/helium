@@ -1,0 +1,6 @@
+/* Empty iframe used at the beginning and end of a book. */
+html,
+body {
+  margin: 0;
+  background: transparent;
+}

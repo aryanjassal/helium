@@ -34,6 +34,7 @@ data class LibraryUiState(
     val metadataPending: Int = 0,
     val coverLoadingBookIds: Set<String> = emptySet(),
     val message: String? = null,
+    val messageKey: LibraryMessage? = null,
     val failureId: String? = null
 ) {
     val isReadingMetadata: Boolean get() = metadataPending > 0
@@ -51,18 +52,20 @@ private data class BrowseControls(
 )
 
 private data class QueueUi(val metadataPending: Int, val covers: Set<String>)
-private data class MessageUi(val message: String?, val failureId: String?)
+enum class LibraryMessage { EPUB_ACCESS_DENIED }
+
+private data class MessageUi(val message: String?, val messageKey: LibraryMessage?, val failureId: String?)
 
 class LibraryViewModel(
     repository: BookRepository,
     private val importQueue: EpubImportQueue
 ) : ViewModel() {
     private val controls = MutableStateFlow(BrowseControls())
-    private val localMessage = MutableStateFlow<String?>(null)
+    private val localMessage = MutableStateFlow<LibraryMessage?>(null)
 
     private val queueUi = combine(importQueue.metadataPendingCount, importQueue.coverBookIds, ::QueueUi)
     private val messageUi = combine(importQueue.latestFailure, localMessage) { failure, local ->
-        MessageUi(failure?.errorMessage ?: local, failure?.id)
+        MessageUi(failure?.errorMessage, local, failure?.id)
     }
 
     val uiState: StateFlow<LibraryUiState> = combine(
@@ -107,6 +110,7 @@ class LibraryViewModel(
             metadataPending = queue.metadataPending,
             coverLoadingBookIds = queue.covers,
             message = message.message,
+            messageKey = message.messageKey,
             failureId = message.failureId
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
@@ -147,7 +151,7 @@ class LibraryViewModel(
         if (uris.isEmpty()) return
         viewModelScope.launch {
             try { importQueue.enqueue(uris) }
-            catch (_: SecurityException) { localMessage.value = "Android did not grant access to the selected EPUB." }
+            catch (_: SecurityException) { localMessage.value = LibraryMessage.EPUB_ACCESS_DENIED }
         }
     }
 

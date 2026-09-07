@@ -9,7 +9,9 @@ import com.elementite.helium.ui.HeliumApp
 import com.elementite.helium.ui.theme.HeliumTheme
 
 class MainActivity : ComponentActivity() {
-    private var volumeHandler: ((Boolean) -> Unit)? = null
+    private var volumeHandler: ((Boolean?) -> Unit)? = null
+
+    private val heldVolumeKeys = linkedSetOf<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -21,21 +23,51 @@ class MainActivity : ComponentActivity() {
                 HeliumApp(
                     bookRepository = app.bookRepository,
                     importQueue = app.importQueue,
-                    onVolumeHandlerChange = { volumeHandler = it }
+                    onVolumeHandlerChange = {
+                        volumeHandler?.invoke(null)
+                        heldVolumeKeys.clear()
+                        volumeHandler = it
+                    }
                 )
             }
         }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val handler = volumeHandler ?: return super.dispatchKeyEvent(event)
-        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
-            event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN
-        ) return super.dispatchKeyEvent(event)
-
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            handler(event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        val handler = volumeHandler
+        if (handler != null && isVolumeKey(event.keyCode)) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
+                    heldVolumeKeys.remove(event.keyCode)
+                    heldVolumeKeys.add(event.keyCode)
+                    handler(heldVolumeKeys.last() == KeyEvent.KEYCODE_VOLUME_DOWN)
+                }
+                KeyEvent.ACTION_UP -> {
+                    heldVolumeKeys.remove(event.keyCode)
+                    handler(heldVolumeKeys.lastOrNull()?.let { it == KeyEvent.KEYCODE_VOLUME_DOWN })
+                }
+            }
+            // Consume the entire press, including repeats and release, while reading.
+            return true
         }
-        return true
+        return super.dispatchKeyEvent(event)
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) clearHeldVolumeKeys()
+    }
+
+    override fun onPause() {
+        clearHeldVolumeKeys()
+        super.onPause()
+    }
+
+    private fun clearHeldVolumeKeys() {
+        heldVolumeKeys.clear()
+        volumeHandler?.invoke(null)
+    }
+
+    private fun isVolumeKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 }

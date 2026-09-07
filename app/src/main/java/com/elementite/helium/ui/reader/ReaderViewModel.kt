@@ -15,7 +15,8 @@ data class ReaderUiState(
     val book: Book? = null,
     val isReady: Boolean = false,
     val progress: Double = 0.0,
-    val error: String? = null
+    val error: String? = null,
+    val isBookMissing: Boolean = false
 )
 
 class ReaderViewModel(
@@ -31,7 +32,7 @@ class ReaderViewModel(
             mutableUiState.value = ReaderUiState(
                 book = book,
                 progress = book?.progress ?: 0.0,
-                error = if (book == null) "This book is no longer in the library" else null
+                isBookMissing = book == null
             )
         }
     }

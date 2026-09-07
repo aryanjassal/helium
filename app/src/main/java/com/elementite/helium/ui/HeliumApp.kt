@@ -25,10 +25,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
+import com.elementite.helium.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.elementite.helium.data.BookRepository
@@ -42,24 +46,24 @@ import com.elementite.helium.ui.reader.ReaderViewModel
 import kotlinx.coroutines.delay
 
 private enum class AppDestination(
-    val label: String,
+    @StringRes val label: Int,
     val icon: ImageVector
 ) {
-    Home("Home", Icons.Default.Home),
-    Library("Library", Icons.Default.LocalLibrary),
-    Statistics("Stats", Icons.Default.BarChart),
-    Settings("Settings", Icons.Default.Settings)
+    Home(R.string.nav_home, Icons.Default.Home),
+    Library(R.string.nav_library, Icons.Default.LocalLibrary),
+    Statistics(R.string.nav_statistics, Icons.Default.BarChart),
+    Settings(R.string.nav_settings, Icons.Default.Settings)
 }
 
 @Composable
 fun HeliumApp(
     bookRepository: BookRepository,
     importQueue: EpubImportQueue,
-    onVolumeHandlerChange: (((Boolean) -> Unit)?) -> Unit
+    onVolumeHandlerChange: (((Boolean?) -> Unit)?) -> Unit
 ) {
     var readerBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var readerVisible by rememberSaveable { mutableStateOf(false) }
-    var readerSession by rememberSaveable { mutableStateOf(0) }
+    var readerSession by rememberSaveable { mutableIntStateOf(0) }
     var currentDestination by rememberSaveable {
         mutableStateOf(AppDestination.Home)
     }
@@ -103,11 +107,11 @@ fun HeliumApp(
                         icon = {
                             Icon(
                                 imageVector = destination.icon,
-                                contentDescription = destination.label
+                                contentDescription = stringResource(destination.label)
                             )
                         },
                         label = {
-                            Text(destination.label)
+                            Text(stringResource(destination.label))
                         }
                     )
                 }
@@ -185,14 +189,14 @@ fun HeliumApp(
 
             AppDestination.Statistics -> {
                 PlaceholderScreen(
-                    title = "Statistics",
+                    title = R.string.nav_statistics,
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
             AppDestination.Settings -> {
                 PlaceholderScreen(
-                    title = "Settings",
+                    title = R.string.nav_settings,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -235,13 +239,13 @@ fun HeliumApp(
 
 @Composable
 private fun PlaceholderScreen(
-    title: String,
+    @StringRes title: Int,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        Text(title)
+        Text(stringResource(title))
     }
 }

@@ -4,15 +4,19 @@ import android.content.Context
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.ConsoleMessage
-import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebChromeClient
-import android.webkit.WebViewClient
+import android.view.ViewGroup
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewClientCompat
 import com.elementite.helium.data.importer.EpubPathHandler
 import org.json.JSONObject
 import android.util.Log
+import androidx.core.graphics.toColorInt
+import java.io.ByteArrayInputStream
 
 class EpubReaderEngine(
     context: Context,
@@ -24,6 +28,7 @@ class EpubReaderEngine(
     private val listener: Listener
 ) {
     private var rendererStarted = false
+    private var rendererGone = false
 
     interface Listener {
         fun onReady()
@@ -40,7 +45,7 @@ class EpubReaderEngine(
         .build()
 
     val webView = WebView(context).apply {
-        setBackgroundColor(android.graphics.Color.parseColor(backgroundColor))
+        setBackgroundColor(backgroundColor.toColorInt())
         settings.javaScriptEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
@@ -57,12 +62,13 @@ class EpubReaderEngine(
                 return true
             }
         }
-        webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                assetLoader.shouldInterceptRequest(request.url)
+        webViewClient = object : WebViewClientCompat() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (request.url.isTrustedRendererUrl()) assetLoader.shouldInterceptRequest(request.url)
+                else WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
+                !request.url.isTrustedRendererUrl()
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (rendererStarted || url != RENDERER_URL) return
@@ -80,11 +86,25 @@ class EpubReaderEngine(
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                rendererGone = true
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.removeJavascriptInterface("HeliumReader")
+                view.destroy()
                 listener.onError("The EPUB renderer stopped unexpectedly")
                 return true
             }
         }
         loadUrl(RENDERER_URL)
+    }
+
+    fun setVolumeDirection(forward: Boolean?) {
+        if (rendererGone) return
+        val direction = when (forward) {
+            true -> "\"forward\""
+            false -> "\"backward\""
+            null -> "null"
+        }
+        webView.evaluateJavascript("window.HeliumEpub?.setVolumeDirection($direction);", null)
     }
 
     fun next() = evaluate("nextPage")
@@ -94,14 +114,15 @@ class EpubReaderEngine(
     fun resize() = evaluate("resizeReader")
 
     private fun evaluate(function: String) {
+        if (rendererGone) return
         webView.evaluateJavascript("window.HeliumEpub?.$function();", null)
     }
 
     fun destroy() {
-        webView.evaluateJavascript("window.HeliumEpub.closeBook();", null)
+        if (!rendererGone) webView.evaluateJavascript("window.HeliumEpub.closeBook();", null)
         webView.removeJavascriptInterface("HeliumReader")
         pathHandler.unregister(token)
-        webView.destroy()
+        if (!rendererGone) webView.destroy()
     }
 
     private inner class ReaderBridge {
@@ -132,3 +153,6 @@ class EpubReaderEngine(
         const val RENDERER_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/epub-renderer/index.html"
     }
 }
+
+private fun Uri.isTrustedRendererUrl(): Boolean =
+    scheme == "https" && host == WebViewAssetLoader.DEFAULT_DOMAIN

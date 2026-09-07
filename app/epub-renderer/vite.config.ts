@@ -1,9 +1,9 @@
-import { defineConfig } from "vite";
+import { defineConfig } from 'vite';
 
 export default defineConfig({
-  base: "./",
+  base: './',
   build: {
-    outDir: "../src/main/assets/epub-renderer",
+    outDir: '../src/main/assets/epub-renderer',
     emptyOutDir: true,
     sourcemap: true,
   },

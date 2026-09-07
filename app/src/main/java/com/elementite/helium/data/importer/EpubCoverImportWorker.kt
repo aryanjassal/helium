@@ -2,6 +2,7 @@ package com.elementite.helium.data.importer
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import android.util.Base64
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -47,7 +48,7 @@ class EpubCoverImportWorker(
         val queueDao = app.database.importQueueDao()
         val bookId = requireNotNull(item.bookId)
         try {
-            val encodedCover = engine.parseCover(Uri.parse(item.sourceUri))
+            val encodedCover = engine.parseCover(item.sourceUri.toUri())
             if (encodedCover != null) saveCover(encodedCover, bookId, app)
             queueDao.updateStage(
                 item.id,

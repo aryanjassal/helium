@@ -66,7 +66,7 @@ room3 {
     schemaDirectory("$projectDir/schemas")
 }
 
-val buildEpubRenderer by tasks.registering(Exec::class) {
+val buildEpubRenderer = tasks.register<Exec>("buildEpubRenderer") {
     group = "build"
     description = "Builds the TypeScript EPUB renderer"
 
@@ -87,6 +87,10 @@ val buildEpubRenderer by tasks.registering(Exec::class) {
     inputs.file(
         project.file("epub-renderer/vite.config.ts")
     )
+
+    inputs.file(project.file("epub-renderer/eslint.config.mjs"))
+    inputs.dir(project.file("epub-renderer/tooling"))
+    inputs.dir(project.file("epub-renderer/tests"))
 
     inputs.dir(
         project.file("epub-renderer/src")

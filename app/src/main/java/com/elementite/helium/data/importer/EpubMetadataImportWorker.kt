@@ -2,6 +2,7 @@ package com.elementite.helium.data.importer
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.elementite.helium.HeliumApplication
@@ -47,7 +48,7 @@ class EpubMetadataImportWorker(
                 null,
                 System.currentTimeMillis()
             )
-            val uri = Uri.parse(item.sourceUri)
+            val uri = item.sourceUri.toUri()
             val source = EpubSourceInspector(applicationContext.contentResolver).inspect(uri)
             val metadata = engine.parseMetadata(uri)
             val bookId = app.bookRepository.importMetadata(source, metadata)

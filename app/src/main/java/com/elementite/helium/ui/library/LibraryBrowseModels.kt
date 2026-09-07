@@ -7,17 +7,22 @@ enum class LibraryDisplayMode { TILES, LIST }
 enum class LibraryGrouping { ALL_BOOKS, SERIES }
 
 data class LibrarySeriesGroup(val name: String, val books: List<Book>) {
-    val coverBook: Book? get() = books.minWithOrNull(
-        compareBy<Book> { book ->
-            book.series.firstOrNull { it.name.equals(name, ignoreCase = true) }?.position
-                ?: Double.MAX_VALUE
-        }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-    )
+    val coverBook: Book?
+        get() = books.minWithOrNull(
+            compareBy<Book> { book ->
+                book.series.firstOrNull { it.name.equals(name, ignoreCase = true) }?.position
+                    ?: Double.MAX_VALUE
+            }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+        )
 }
 
 sealed interface LibraryEntry {
     val key: String
-    data class BookEntry(val book: Book) : LibraryEntry { override val key = book.id }
+
+    data class BookEntry(val book: Book) : LibraryEntry {
+        override val key = book.id
+    }
+
     data class SeriesEntry(val series: LibrarySeriesGroup) : LibraryEntry {
         override val key = "series:${series.name.lowercase()}"
     }

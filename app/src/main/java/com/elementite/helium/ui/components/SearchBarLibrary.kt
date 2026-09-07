@@ -31,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.elementite.helium.R
 import com.elementite.helium.model.Book
 import com.elementite.helium.ui.theme.GoogleSans
 
@@ -53,12 +55,12 @@ fun SearchBarLibrary(
                 onSearch = {},
                 expanded = expanded,
                 onExpandedChange = { expanded = it },
-                placeholder = { Text("Search your library", fontFamily = GoogleSans, fontSize = 18.sp) },
+                placeholder = { Text(stringResource(R.string.search_library), fontFamily = GoogleSans, fontSize = 18.sp) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (expanded) IconButton(onClick = {
                         if (query.isNotEmpty()) onQueryChange("") else expanded = false
-                    }) { Icon(Icons.Default.Close, contentDescription = "Close search") }
+                    }) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close_search)) }
                 }
             )
         },
@@ -67,7 +69,7 @@ fun SearchBarLibrary(
         modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)
     ) {
         if (query.isNotBlank() && results.isEmpty()) {
-            Text("No close matches", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.no_search_matches), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LazyColumn {
             items(results, key = { it.id }) { book ->
@@ -83,7 +85,7 @@ fun SearchBarLibrary(
                     Column {
                         Text(book.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            book.authors.joinToString { it.name }.ifBlank { "Unknown author" },
+                            book.authors.joinToString { it.name }.ifBlank { stringResource(R.string.unknown_author) },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1

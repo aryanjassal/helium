@@ -1,8 +1,6 @@
 package com.elementite.helium.ui.home
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -11,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -33,13 +29,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.elementite.helium.R
 import com.elementite.helium.model.Book
 import com.elementite.helium.model.ReadingStatus
 import com.elementite.helium.ui.components.SearchBarLibrary
-import com.elementite.helium.ui.components.ImportEpubButton
-import com.elementite.helium.ui.components.BookCover
+import com.elementite.helium.ui.components.BookItem
+import com.elementite.helium.ui.components.BookItemLayout
+import com.elementite.helium.ui.components.EpubImportFab
 import com.elementite.helium.ui.theme.GoogleSans
 import kotlin.math.roundToInt
 
@@ -57,12 +55,11 @@ fun HomeScreen(
     onOpenBook: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), onImportEpubs)
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
-            ImportEpubButton(isReadingMetadata, { picker.launch(arrayOf("application/epub+zip")) })
+            EpubImportFab(isReadingMetadata, onImportEpubs)
         }
     ) { innerPadding ->
         Column(
@@ -104,36 +101,15 @@ private fun ContinueReadingSection(
     coverLoadingBookIds: Set<String>,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(
-            text = "Continue reading",
-            modifier = Modifier.padding(horizontal = 20.dp),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = GoogleSans
-        )
-
-        if (startedBooks.isEmpty()) {
-            StartReadingCard(
-                onClick = onViewAll, modifier = Modifier.padding(horizontal = 20.dp)
-            )
-        } else {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                items(
-                    items = startedBooks,
-                    key = { book -> book.id }) { book ->
-                    BookCard(book = book, isCoverLoading = book.id in coverLoadingBookIds, onClick = { onOpenBook(book.id) })
-                }
-
-                item(key = "view-all") {
-                    ViewAllCard(onClick = onViewAll)
-                }
-            }
-        }
-    }
+    BookShelf(
+        title = stringResource(R.string.continue_reading),
+        books = startedBooks,
+        coverLoadingBookIds = coverLoadingBookIds,
+        onOpenBook = onOpenBook,
+        onViewAll = onViewAll,
+        emptyContent = { ShelfActionCard(stringResource(R.string.start_reading), onViewAll) },
+        modifier = modifier
+    )
 }
 
 
@@ -143,107 +119,68 @@ private fun NewBooksSection(
     coverLoadingBookIds: Set<String>,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    BookShelf(
+        title = stringResource(R.string.new_additions),
+        books = newBooks,
+        coverLoadingBookIds = coverLoadingBookIds,
+        onOpenBook = onOpenBook,
+        onViewAll = onViewAll,
+        emptyContent = {
+            Text(
+                stringResource(R.string.new_additions_empty),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontFamily = GoogleSans
+            )
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun BookShelf(
+    title: String,
+    books: List<Book>,
+    coverLoadingBookIds: Set<String>,
+    onOpenBook: (String) -> Unit,
+    onViewAll: () -> Unit,
+    emptyContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
-            text = "New additions",
+            title,
             modifier = Modifier.padding(horizontal = 20.dp),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
             fontFamily = GoogleSans
         )
-
-        if (newBooks.isEmpty()) {
-            Text(
-                text = "Books you upload will appear here",
-                modifier = Modifier.padding(horizontal = 20.dp),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = GoogleSans
-            )
+        if (books.isEmpty()) {
+            Box(Modifier.padding(horizontal = 20.dp)) { emptyContent() }
         } else {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                items(
-                    items = newBooks, key = { book -> book.id }) { book ->
-                    BookCard(book = book, isCoverLoading = book.id in coverLoadingBookIds, onClick = { onOpenBook(book.id) })
+                items(books, key = { it.id }) { book ->
+                    BookItem(
+                        book = book,
+                        title = book.title,
+                        supportingText = book.readingProgressLabel(),
+                        layout = BookItemLayout.CARD,
+                        isCoverLoading = book.id in coverLoadingBookIds,
+                        onClick = { onOpenBook(book.id) },
+                        modifier = Modifier.width(180.dp)
+                    )
                 }
-
-                item(key = "view-all") {
-                    ViewAllCard(onClick = onViewAll)
-                }
+                item(key = "view-all") { ShelfActionCard(stringResource(R.string.view_all), onViewAll) }
             }
         }
     }
 }
 
 @Composable
-private fun BookCard(book: Book, isCoverLoading: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val percentage = (book.progress * 100).roundToInt().coerceIn(0, 100)
-
-    Column(modifier = modifier.width(180.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Card(
-            onClick = onClick,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-        ) {
-            BookCover(book, isCoverLoading, Modifier.fillMaxSize())
-        }
-
-        Text(
-            text = book.title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            fontFamily = GoogleSans
-        )
-
-        when (book.status) {
-            ReadingStatus.PLANNING -> Text(
-                text = "Planned",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = GoogleSans
-            )
-
-            ReadingStatus.FINISHED -> Text(
-                text = "Completed",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = GoogleSans
-            )
-
-            ReadingStatus.DROPPED -> Text(
-                text = "Dropped",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = GoogleSans
-            )
-
-            else -> Text(
-                text = "$percentage% complete",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = GoogleSans
-            )
-        }
-
-//        if (!book.isAvailable) {
-//            Text(
-//                text = "Source unavailable",
-//                style = MaterialTheme.typography.labelSmall,
-//                color = MaterialTheme.colorScheme.error,
-//                fontFamily = GoogleSans
-//            )
-//        }
-    }
-}
-
-@Composable
-private fun ViewAllCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ShelfActionCard(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier
             .width(132.dp)
@@ -266,7 +203,7 @@ private fun ViewAllCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
             )
 
             Text(
-                text = "View all",
+                text = label,
                 modifier = Modifier.padding(top = 12.dp),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
@@ -277,37 +214,9 @@ private fun ViewAllCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun StartReadingCard(
-    onClick: () -> Unit, modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier
-            .width(132.dp)
-            .height(270.dp)
-            .clip(MaterialTheme.shapes.extraLarge)
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainer
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = null,
-                modifier = Modifier.size(32.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-
-            Text(
-                text = "Start reading",
-                modifier = Modifier.padding(top = 12.dp),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontFamily = GoogleSans
-            )
-        }
-    }
+private fun Book.readingProgressLabel(): String = when (status) {
+    ReadingStatus.PLANNING -> stringResource(R.string.reading_status_planned)
+    ReadingStatus.FINISHED -> stringResource(R.string.reading_status_completed)
+    ReadingStatus.DROPPED -> stringResource(R.string.reading_status_dropped)
+    else -> stringResource(R.string.reading_progress_percent, (progress * 100).roundToInt().coerceIn(0, 100))
 }
