@@ -3,6 +3,7 @@ import stylistic from '@stylistic/eslint-plugin';
 import conventions from './tooling/eslint-conventions.mjs';
 
 export default [
+  { ignores: ['playwright-report/**', 'test-results/**'] },
   {
     files: ['**/*.{js,mjs,ts}'],
     ignores: ['node_modules/**'],

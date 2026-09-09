@@ -21,7 +21,12 @@ Keep the variable expression to follow light/dark theme changes automatically.
 Fonts must be available in the WebView; listing a font family does not install it.
 
 The rules below the variables apply preferences to common prose elements so
-publisher styles do not simply override inherited settings. Heading sizes,
+publisher styles do not simply override inherited settings. Alignment is an exception:
+it is a low-priority, inherited default on the document root. Publisher alignment
+on paragraphs, separators, or the document itself takes precedence, even
+without `!important`. Unstyled text inherits the reader selection; separator symbols
+such as `---` are not detected or given special alignment. Headings and semantic
+EPUB titles are explicitly centered independently of the prose preference. Heading sizes,
 bold/italic emphasis, and monospace code remain distinct. EPUBs with unusually
 specific or inline `!important` declarations may need additional targeted rules.
 Add those rules here without changing the renderer TypeScript.

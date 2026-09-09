@@ -141,3 +141,34 @@ Framework. Do not move or delete a selected file if you want the app to continue
 
 The Android build runs the renderer's Vite build automatically and packages its output in the app's
 assets.
+
+## Reader controls
+
+Tap the center of a page to show the page overview and toolbar. The bottom slider
+seeks by actual screen page; totals are recalculated for reading typography and
+viewport changes. While counting, the slider is disabled. Aa opens appearance
+settings and the Slide animation tab. Appearance and brightness preferences are saved globally in `user_preferences` and loaded
+before every book opens, including after restarting the app. Search, book navigation,
+and the visual settings overflow menu are placeholders.
+
+The browser suite uses Playwright with real Chromium layout and isolated test fixtures:
+
+```bash
+cd app/epub-renderer
+npx playwright install chromium  # Once, or supply CHROME_BIN for an installed browser.
+npm test
+```
+
+For an existing browser: `CHROME_BIN=/path/to/chromium npm test`.
+See [test structure and writing guidelines](app/epub-renderer/tests/README.md) for
+individual suites, debugging, coverage boundaries, and test conventions.
+
+Reader pages occupy a continuous strip of lightweight cards. Nearby page contents
+preload progressively (up to 32 pages on either side), with a 128-frame cache plus
+in-flight renders. This avoids retaining every chapter iframe in large books.
+Slider clicks ease out over 500 ms and can be retargeted during motion; destination
+text has loading priority and empty cards may briefly appear along the route.
+
+Overview flicks coast according to their release velocity, then settle to the nearest
+page with a damped spring. Slider drags track the page strip live, including fractional
+page positions, and spring onto the nearest page when released.

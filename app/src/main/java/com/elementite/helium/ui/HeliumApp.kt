@@ -35,6 +35,7 @@ import androidx.annotation.StringRes
 import com.elementite.helium.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.elementite.helium.data.UserPreferencesRepository
 import com.elementite.helium.data.BookRepository
 import com.elementite.helium.data.importer.EpubImportQueue
 import com.elementite.helium.ui.home.HomeScreen
@@ -58,6 +59,7 @@ private enum class AppDestination(
 @Composable
 fun HeliumApp(
     bookRepository: BookRepository,
+    userPreferencesRepository: UserPreferencesRepository,
     importQueue: EpubImportQueue,
     onVolumeHandlerChange: (((Boolean?) -> Unit)?) -> Unit
 ) {
@@ -208,7 +210,7 @@ fun HeliumApp(
       if (bookId != null) {
           val readerViewModel: ReaderViewModel = viewModel(
               key = "reader-$bookId-$readerSession",
-              factory = ReaderViewModel.factory(bookId, bookRepository)
+              factory = ReaderViewModel.factory(bookId, bookRepository, userPreferencesRepository)
           )
           val readerUiState by readerViewModel.uiState.collectAsStateWithLifecycle()
           AnimatedVisibility(
@@ -227,6 +229,7 @@ fun HeliumApp(
                   uiState = readerUiState,
                   onBack = { readerVisible = false },
                   onReady = readerViewModel::markReady,
+                  onSettingsChange = readerViewModel::updateSettings,
                   onRelocated = readerViewModel::updateLocation,
                   onError = readerViewModel::reportError,
                   onVolumeHandlerChange = onVolumeHandlerChange,

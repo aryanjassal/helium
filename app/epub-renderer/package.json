@@ -5,17 +5,22 @@
   "scripts": {
     "build": "npm run lint && vite build",
     "dev": "vite",
-    "typecheck": "tsc --noEmit",
-    "test": "node tests/lint-conventions.test.mjs && node tests/volume-navigation.test.mjs",
+    "typecheck": "tsc --noEmit && tsc --project tests/tsconfig.json",
+    "test": "npm run test:unit && npm run test:browser",
     "lint": "eslint . --max-warnings=0",
-    "lint:fix": "npm run lint -- --fix"
+    "lint:fix": "npm run lint -- --fix",
+    "test:unit": "node tests/lint-conventions.test.mjs",
+    "test:browser": "playwright test",
+    "test:serve": "vite --host 127.0.0.1 --port 4174 --strictPort"
   },
   "dependencies": {
     "@likecoin/epub-ts": "^0.7.1"
   },
   "devDependencies": {
     "@babel/eslint-parser": "^8.0.1",
+    "@playwright/test": "^1.63.0",
     "@stylistic/eslint-plugin": "^5.10.0",
+    "@types/node": "^26.5.0",
     "eslint": "^10.10.0",
     "typescript": "^7.0.2",
     "vite": "^8.2.1"

@@ -13,6 +13,10 @@ import {
   previousPage,
   resizeReader,
   setVolumeDirection,
+  setOverview,
+  setReadingStyle,
+  seekPage,
+  scrubPage,
 } from './reader';
 
 declare global {
@@ -31,6 +35,10 @@ declare global {
       resizeReader: typeof resizeReader;
       setVolumeDirection: typeof setVolumeDirection;
       closeBook: typeof closeBook;
+      setOverview: typeof setOverview;
+      setReadingStyle: typeof setReadingStyle;
+      seekPage: typeof seekPage;
+      scrubPage: typeof scrubPage;
     };
   }
 }
@@ -46,6 +54,10 @@ window.HeliumEpub = {
   previousPage,
   resizeReader,
   setVolumeDirection,
+  setOverview,
+  setReadingStyle,
+  seekPage,
+  scrubPage,
   closeBook,
 };
 

@@ -17,3 +17,6 @@ node_modules/
 app/src/main/assets/epub-renderer
 
 .idea/
+
+app/epub-renderer/test-results/
+app/epub-renderer/playwright-report/

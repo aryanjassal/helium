@@ -154,3 +154,20 @@ val MIGRATION_2_3 = Migration(2, 3) { database ->
         "CREATE UNIQUE INDEX index_import_queue_source_uri ON import_queue(source_uri)"
     )
 }
+
+/** Add global preferences without altering the existing library or reading positions. */
+val MIGRATION_4_5 = Migration(4, 5) { database ->
+    database.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS user_preferences (
+            id INTEGER NOT NULL PRIMARY KEY,
+            fontFamily TEXT NOT NULL,
+            fontSize REAL NOT NULL,
+            lineHeight REAL NOT NULL,
+            alignment TEXT NOT NULL,
+            theme TEXT NOT NULL,
+            brightness REAL
+        )
+        """.trimIndent()
+    )
+}

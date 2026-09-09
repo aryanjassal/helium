@@ -3,6 +3,11 @@ package com.elementite.helium
 import android.app.Application
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import com.elementite.helium.data.UserPreferencesRepository
+import com.elementite.helium.data.local.MIGRATION_4_5
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
 import com.elementite.helium.data.BookRepository
 import com.elementite.helium.data.local.HeliumDatabase
 import com.elementite.helium.data.local.MIGRATION_2_3
@@ -16,12 +21,15 @@ class HeliumApplication : Application() {
             name = "helium.db"
         )
             .setDriver(AndroidSQLiteDriver())
-            .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             // Version 1 contained only temporary sample data and is incompatible
             // with the normalized library schema introduced in version 2.
             .fallbackToDestructiveMigrationFrom(true, 1)
             .build()
     }
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val userPreferencesRepository by lazy { UserPreferencesRepository(database.userPreferencesDao(), applicationScope) }
 
     val bookRepository: BookRepository by lazy {
         BookRepository(

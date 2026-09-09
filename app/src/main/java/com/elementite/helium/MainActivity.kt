@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
             HeliumTheme {
                 HeliumApp(
                     bookRepository = app.bookRepository,
+                    userPreferencesRepository = app.userPreferencesRepository,
                     importQueue = app.importQueue,
                     onVolumeHandlerChange = {
                         volumeHandler?.invoke(null)

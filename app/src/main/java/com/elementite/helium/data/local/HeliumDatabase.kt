@@ -11,12 +11,15 @@ import androidx.room3.RoomDatabase
         SeriesEntity::class,
         BookSeriesEntity::class,
         BookSourceEntity::class,
+        UserPreferencesEntity::class,
         ImportQueueEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class HeliumDatabase : RoomDatabase() {
+    abstract fun userPreferencesDao(): UserPreferencesDao
+
     abstract fun bookDao(): BookDao
 
     abstract fun authorDao(): AuthorDao

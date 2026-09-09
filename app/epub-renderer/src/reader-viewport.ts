@@ -1,8 +1,5 @@
-// Owns the three-slot carousel: previous page, current page, and next page.
-// A turn animates the track, rotates slots, then loads the newly exposed neighbor.
-
 import { debugLog } from './debug';
-import blankPageCss from './styles/blank-page.css?raw';
+import { installReaderInput } from './reader-input';
 
 export type ViewportSize = { width: number; height: number };
 export type PublicationLocation = {
@@ -18,8 +15,6 @@ export type RenderedPage = {
   progress: number;
 };
 
-type TurnDirection = 'forward' | 'backward';
-
 export type ReaderAction = 'forward' | 'backward' | 'toggle-controls';
 export type ReaderInput = {
   action: (action: ReaderAction) => void;
@@ -29,375 +24,448 @@ export type ReaderInput = {
 };
 
 export interface Publication {
-  prepare?(size: ViewportSize): Promise<void>;
-  render(
-    frame: HTMLIFrameElement,
-    location: PublicationLocation,
-    size: ViewportSize,
-    input: ReaderInput,
-  ): Promise<RenderedPage>;
-  adjacent(
-    page: RenderedPage,
-    direction: TurnDirection,
-  ): PublicationLocation | null;
+  prepare(size: ViewportSize): Promise<void>;
+  pagePosition(page: RenderedPage): { current: number; total: number };
+  pageNumber(location: PublicationLocation): number;
+  locationForPage(number: number): PublicationLocation;
+  render(frame: HTMLIFrameElement, location: PublicationLocation, size: ViewportSize, input: ReaderInput): Promise<RenderedPage>;
 }
 
-export type ReaderState =
-  | 'opening'
-  | 'ready'
-  | 'dragging'
-  | 'turning'
-  | 'reflowing'
-  | 'destroyed';
+const PRELOAD_RADIUS = 32;
+const MAX_RENDERED_PAGES = 128;
+const SEEK_ANIMATION_DURATION_MS = 500;
+
+type TurnDirection = 'forward' | 'backward';
+export type ReaderState = 'opening' | 'ready' | 'dragging' | 'scrubbing' | 'turning' | 'reflowing' | 'destroyed';
 type Slot = {
-  frame: HTMLIFrameElement;
+  shell: HTMLDivElement;
+  frame: HTMLIFrameElement | null;
   page: RenderedPage | null;
-  loadId: number;
+  loading?: Promise<RenderedPage>;
+  failed?: boolean;
 };
 
-export interface PageTransition {
-  run(
-    track: HTMLElement,
-    width: number,
-    direction: TurnDirection,
-  ): Promise<void>;
-  cancel(track: HTMLElement): void;
-}
-
-export class SlideTransition implements PageTransition {
-  /** Slide the track by one page and resolve when the animation finishes. */
-  public async run(
-    track: HTMLElement,
-    width: number,
-    direction: TurnDirection,
-  ): Promise<void> {
-    const destination = direction === 'forward' ? -2 * width : 0;
-    const animation = track.animate(
-      [
-        { transform: `translate3d(${-width}px,0,0)` },
-        { transform: `translate3d(${destination}px,0,0)` },
-      ],
-      { duration: 260, easing: 'cubic-bezier(.2,.75,.2,1)', fill: 'forwards' },
-    );
-    await animation.finished;
-  }
-
-  /** Remove active track animations and their retained visual effects. */
-  public cancel(track: HTMLElement): void {
-    track.getAnimations().forEach((animation) => animation.cancel());
-  }
-}
-
+// Every page has a permanent lightweight shell. Only a bounded neighborhood owns
+// chapter iframes; loaded frames never move in the DOM during navigation.
 export class ReaderViewport {
+  private readonly removeInput: () => void;
   private readonly track: HTMLDivElement;
-  // Slots stay ordered previous/current/next; completed turns recycle the far slot.
-  private readonly slots: Slot[] = [];
+  private slots: Slot[] = [];
   private state: ReaderState = 'opening';
   private generation = 0;
+  private motionId = 0;
+  private animationFrame = 0;
+  private cancelMotion: (() => void) | null = null;
+  private currentIndex = 0;
+  private visualIndex = 0;
+  private targetIndex = 0;
+  private dragOrigin = 0;
+  private pendingSize: ViewportSize | null = null;
+  private pendingConfigure: (() => void) | null = null;
+  private pendingLocation: (() => PublicationLocation) | null = null;
   private heldDirection: TurnDirection | null = null;
 
   public constructor(
     private readonly viewer: HTMLElement,
     private size: ViewportSize,
     private readonly publication: Publication,
-    private readonly transition: PageTransition = new SlideTransition(),
   ) {
     this.track = document.createElement('div');
     this.track.id = 'helium-page-track';
     this.viewer.replaceChildren(this.track);
-    this.applySize(size);
-    for (let index = 0; index < 3; index += 1) {
-      const slot = { frame: createFrame(size), page: null, loadId: 0 };
-      this.slots.push(slot);
-      this.track.append(slot.frame);
-    }
+    this.applySize();
+    this.removeInput = installReaderInput(viewer.ownerDocument, this.input);
   }
 
-  /** Populate the current page and its neighbors, then report the initial reading position. */
   public async open(location: PublicationLocation): Promise<RenderedPage> {
     this.setState('opening');
+    await this.publication.prepare(this.size);
     const page = await this.populate(location);
-    this.setState('ready');
+    if (this.isDestroyed()) throw new Error('Reader closed');
     this.report(page);
+    this.setState('ready');
+    this.warm();
     return page;
   }
 
-  /** Request a forward turn; the turn guard ignores requests while the viewport is busy. */
-  public async next(): Promise<void> {
-    await this.turn('forward');
-  }
+  public async next(): Promise<void> { await this.turn('forward'); }
+  public async previous(): Promise<void> { await this.turn('backward'); }
 
-  /** Request a backward turn through the same readiness and boundary checks. */
-  public async previous(): Promise<void> {
-    await this.turn('backward');
-  }
-
-  /** Remember the currently held direction, or clear it without interrupting an active turn. */
   public setHeldDirection(direction: TurnDirection | null): void {
     if (this.isDestroyed()) return;
     this.heldDirection = direction;
     this.continueHeldTurn();
   }
 
-  /** Start one turn if a direction is held and the viewport is ready. */
   private continueHeldTurn(): void {
-    if (this.state !== 'ready' || this.heldDirection === null) return;
-    void this.turn(this.heldDirection).catch((error) => {
-      debugLog('reader-held-turn-error', String(error));
-    });
+    if (this.state === 'ready' && this.heldDirection) void this.turn(this.heldDirection);
   }
 
-  /** Update carousel dimensions and request repagination around the current saved location. */
   public resize(size: ViewportSize): void {
-    if (size.width === this.size.width && size.height === this.size.height)
-      return;
-    const current = this.slots[1]?.page;
-    if (!current || this.state === 'destroyed') return;
-    this.size = size;
-    this.applySize(size);
-    this.slots.forEach((slot) => sizeFrame(slot.frame, size));
-    void this.reflow({ section: current.section, cfi: current.locator });
+    this.pendingSize = size.width === this.size.width && size.height === this.size.height ? null : size;
+    this.drainUpdates();
   }
 
-  /** Invalidate pending work, stop animations, and remove the carousel from the document. */
+  public configure(update: () => void): void {
+    this.pendingConfigure = update;
+    this.drainUpdates();
+  }
+
+  /** Slider seeks may retarget a running slide immediately from its visible position. */
+  public goTo(location: () => PublicationLocation): void {
+    if (this.isDestroyed()) return;
+    if (this.state === 'opening' || this.state === 'reflowing' || this.pendingConfigure || this.pendingSize) {
+      this.pendingLocation = location;
+      return;
+    }
+    void this.navigate(this.publication.pageNumber(location()) - 1, SEEK_ANIMATION_DURATION_MS);
+  }
+
+  /** Scrubbing follows fractional pages immediately; releasing applies only the final spring. */
+  public scrubTo(page: number, finished = false): void {
+    if (!Number.isFinite(page) || this.isDestroyed() || this.state === 'opening' || this.state === 'reflowing') return;
+    const index = Math.max(0, Math.min(page - 1, this.slots.length - 1));
+    if (finished) {
+      void this.navigate(Math.round(index), 0, 0);
+      return;
+    }
+    this.stopMotion();
+    this.setState('scrubbing');
+    this.targetIndex = Math.round(index);
+    this.paint(index);
+    this.warm();
+  }
+
+  private drainUpdates(): boolean {
+    if (this.state !== 'ready') return false;
+    if (this.pendingSize || this.pendingConfigure) {
+      void this.reflow();
+      return true;
+    }
+    if (this.pendingLocation) {
+      const location = this.pendingLocation;
+      this.pendingLocation = null;
+      this.goTo(location);
+      return true;
+    }
+    return false;
+  }
+
   public destroy(): void {
     this.heldDirection = null;
     this.generation += 1;
+    this.stopMotion();
     this.setState('destroyed');
-    this.transition.cancel(this.track);
+    this.removeInput();
     this.track.remove();
-    this.slots.length = 0;
+    this.slots = [];
   }
 
-  /** Rebuild pages for the new size, ignoring stale results; requests during a turn are skipped. */
-  private async reflow(location: PublicationLocation): Promise<void> {
-    if (this.state === 'turning') return;
+  private async reflow(): Promise<void> {
+    const current = this.slots[this.currentIndex]?.page;
+    if (!current) return;
     this.setState('reflowing');
-    const generation = ++this.generation;
     try {
-      await this.publication.prepare?.(this.size);
-      if (generation !== this.generation || this.isDestroyed()) return;
-      const page = await this.populate(location);
-      if (generation !== this.generation || this.isDestroyed()) return;
-      this.setState('ready');
-      this.report(page);
-    } catch (error) {
-      this.setState('ready');
-      debugLog('reader-reflow-error', String(error));
-    }
-  }
-
-  /** Load the current page first, then prepare both neighboring slots in parallel. */
-  private async populate(location: PublicationLocation): Promise<RenderedPage> {
-    const current = await this.load(this.slots[1], location);
-    const previous = this.publication.adjacent(current, 'backward');
-    const next = this.publication.adjacent(current, 'forward');
-    await Promise.all([
-      previous ? this.load(this.slots[0], previous) : this.blank(this.slots[0]),
-      next ? this.load(this.slots[2], next) : this.blank(this.slots[2]),
-    ]);
-    return current;
-  }
-
-  /** Guard against busy or boundary turns, animate, and settle the carousel into its new position. */
-  private async turn(direction: TurnDirection): Promise<void> {
-    if (this.state !== 'ready') return;
-    const destination = this.slots[direction === 'forward' ? 2 : 0];
-    if (!destination?.page) return;
-    this.setState('turning');
-    try {
-      await this.transition.run(this.track, this.size.width, direction);
+      // Let pending chapter renders finish before changing their shared styles.
+      await Promise.allSettled(this.slots.flatMap(slot => slot.loading ? [slot.loading] : []));
       if (this.isDestroyed()) return;
-      await this.settleTurn(direction);
-    } catch (error) {
-      this.heldDirection = null;
-      if (!this.isDestroyed()) this.setState('ready');
-      throw error;
-    }
+      this.generation += 1;
+      if (this.pendingSize) { this.size = this.pendingSize; this.pendingSize = null; }
+      const configure = this.pendingConfigure;
+      this.pendingConfigure = null;
+      configure?.();
+      this.applySize();
+      await this.publication.prepare(this.size);
+      if (this.isDestroyed()) return;
+      const page = await this.populate({ section: current.section, cfi: current.locator });
+      if (this.isDestroyed()) return;
+      this.report(page);
+      this.setState('ready');
+      this.warm();
+    } catch (error) { this.fail(error); }
   }
 
-  /** Commit a completed turn, report its location, and refill the recycled slot before becoming ready. */
-  private async settleTurn(direction: TurnDirection): Promise<void> {
-    try {
-      const recycled = this.rotateSlots(direction);
-      this.resetTrack();
-      this.transition.cancel(this.track);
-
-      const current = this.slots[1].page!;
-      this.report(current);
-      const far = this.publication.adjacent(current, direction);
-      if (far) await this.load(recycled, far);
-      else await this.blank(recycled);
-    } catch (error) {
-      this.heldDirection = null;
-      throw error;
-    } finally {
-      // Readiness includes preparing the next neighbor, not just finishing the animation.
-      if (!this.isDestroyed()) this.setState('ready');
-    }
+  private createSlot(index: number): Slot {
+    const shell = document.createElement('div');
+    shell.className = 'helium-page-slot';
+    shell.dataset.page = String(index + 1);
+    shell.style.left = `${index * this.size.width}px`;
+    this.track.append(shell);
+    return { shell, frame: null, page: null };
   }
 
-  /** Reorder slots and their DOM frames so the destination becomes the center page. */
-  private rotateSlots(direction: TurnDirection): Slot {
-    const recycled =
-      direction === 'forward' ? this.slots.shift()! : this.slots.pop()!;
-    if (direction === 'forward') {
-      this.slots.push(recycled);
-      this.track.append(recycled.frame);
-    } else {
-      this.slots.unshift(recycled);
-      this.track.prepend(recycled.frame);
-    }
-    return recycled;
-  }
-
-  /** Center the track on the current slot after slot rotation. */
-  private resetTrack(): void {
-    this.track.style.transform = `translate3d(${-this.size.width}px,0,0)`;
-  }
-
-  /** Render a page into a slot and reject results superseded by recycling or destruction. */
-  private async load(
-    slot: Slot,
-    location: PublicationLocation,
-  ): Promise<RenderedPage> {
-    // A recycled slot may have a newer request by the time rendering completes.
-    const loadId = ++slot.loadId;
-    slot.page = null;
-    const page = await this.publication.render(
-      slot.frame,
-      location,
-      this.size,
-      this.input,
-    );
-    if (loadId !== slot.loadId || this.isDestroyed())
-      throw new Error('Stale page load');
-    slot.page = page;
+  private async populate(location: PublicationLocation): Promise<RenderedPage> {
+    if (this.isDestroyed()) throw new Error('Reader closed');
+    this.track.replaceChildren();
+    const initial = this.createSlot(0);
+    this.slots = [initial];
+    const page = await this.loadSlot(initial, location);
+    if (this.isDestroyed()) throw new Error('Reader closed');
+    const position = this.publication.pagePosition(page);
+    this.currentIndex = this.targetIndex = position.current - 1;
+    initial.shell.style.left = `${this.currentIndex * this.size.width}px`;
+    initial.shell.dataset.page = String(position.current);
+    this.slots = Array.from({ length: position.total }, (_, index) => index === this.currentIndex ? initial : this.createSlot(index));
+    this.track.style.width = `${position.total * this.size.width}px`;
+    this.paint(this.currentIndex);
+    await Promise.all(this.neighborhood(this.currentIndex, 1).map(index => this.ensure(index)));
     return page;
   }
 
-  /** Invalidate a slot's pending render and replace its contents with a transparent empty page. */
-  private async blank(slot: Slot): Promise<void> {
-    slot.loadId += 1;
-    slot.page = null;
-    await loadFrame(
-      slot.frame,
-      `<!doctype html><html><head><style>${blankPageCss}</style></head><body></body></html>`,
-    );
+  private ensure(index: number): Promise<RenderedPage> {
+    const slot = this.slots[index];
+    if (slot.page) return Promise.resolve(slot.page);
+    if (slot.loading) return slot.loading;
+    return this.loadSlot(slot, this.publication.locationForPage(index + 1));
   }
 
-  /** Route chapter tap actions to navigation or the native controls callback. */
-  private readonly handleAction = (action: ReaderAction): void => {
-    if (action === 'forward') void this.next();
-    else if (action === 'backward') void this.previous();
-    else window.HeliumReader?.onToggleControls();
-  };
+  private loadSlot(slot: Slot, location: PublicationLocation): Promise<RenderedPage> {
+    const generation = this.generation;
+    slot.failed = false;
+    const frame = createFrame(this.size);
+    frame.style.visibility = 'hidden';
+    slot.frame = frame;
+    slot.shell.append(frame);
+    slot.loading = this.publication.render(frame, location, this.size, this.input).then(page => {
+      if (generation !== this.generation || this.isDestroyed()) throw new Error('Stale page load');
+      slot.page = page;
+      frame.style.visibility = 'visible';
+      return page;
+    }).catch(error => {
+      slot.failed = true;
+      frame.remove();
+      slot.frame = null;
+      throw error;
+    }).finally(() => { slot.loading = undefined; });
+    return slot.loading;
+  }
+
+  private neighborhood(center: number, radius: number): number[] {
+    const result: number[] = [];
+    for (let distance = 0; distance <= radius; distance += 1) {
+      for (const index of distance ? [center - distance, center + distance] : [center]) {
+        if (index >= 0 && index < this.slots.length) result.push(index);
+      }
+    }
+    return result;
+  }
+
+  /** Prioritize the destination, then visible pages. Never queue the whole crossed distance. */
+  private warm(): void {
+    if (this.isDestroyed() || this.state === 'opening' || this.state === 'reflowing') return;
+    const visible = Math.round(this.visualIndex);
+    const wanted = [...new Set([...this.neighborhood(this.targetIndex, 1), ...this.neighborhood(visible, 3), ...this.neighborhood(this.targetIndex, this.state === 'ready' ? PRELOAD_RADIUS : 3)])];
+    let loading = this.slots.filter(slot => slot.loading).length;
+    for (const index of wanted) {
+      const slot = this.slots[index];
+      if (loading >= 3) break;
+      if (slot.page || slot.loading || slot.failed) continue;
+      loading += 1;
+      void this.ensure(index).catch(error => debugLog('preview-load-error', String(error))).finally(() => this.warm());
+    }
+    // Preserve already-rendered pages along the route until the cache needs space.
+    const cached = this.slots.map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.frame);
+    const distance = (index: number): number => Math.min(Math.abs(index - visible), Math.abs(index - this.targetIndex));
+    cached.sort((a, b) => distance(b.index) - distance(a.index));
+    let excess = cached.length - MAX_RENDERED_PAGES;
+    for (const { slot, index } of cached) {
+      if (excess <= 0) break;
+      if (slot.loading || distance(index) <= 3) continue;
+      slot.frame?.remove();
+      slot.frame = null;
+      slot.page = null;
+      excess -= 1;
+    }
+  }
+
+  private async turn(direction: TurnDirection): Promise<void> {
+    if (this.state !== 'ready') return;
+    const target = this.currentIndex + (direction === 'forward' ? 1 : -1);
+    if (target < 0 || target >= this.slots.length) return;
+    await this.navigate(target, 260);
+  }
+
+  private async navigate(target: number, duration: number, springVelocity?: number): Promise<void> {
+    this.stopMotion();
+    const motion = this.motionId;
+    this.targetIndex = Math.max(0, Math.min(Math.round(target), this.slots.length - 1));
+    this.setState('turning');
+    // Start destination text immediately, while the blank page shells can already slide.
+    const loaded = this.ensure(this.targetIndex);
+    loaded.catch(() => {});
+    this.warm();
+    try {
+      if (springVelocity === undefined) await this.animateMotion(this.targetIndex, duration);
+      else await this.animateSpring(this.targetIndex, springVelocity);
+      if (motion !== this.motionId || this.isDestroyed()) return;
+      const page = await loaded;
+      if (motion !== this.motionId || this.isDestroyed()) return;
+      this.currentIndex = this.targetIndex;
+      this.report(page);
+      this.setState('ready');
+      this.warm();
+    } catch (error) {
+      if (motion === this.motionId) this.fail(error);
+    }
+  }
+
+  /** Ease out over the real page distance; subsequent seeks start at the current frame. */
+  private animateMotion(target: number, duration: number): Promise<void> {
+    const start = this.visualIndex;
+    const started = performance.now();
+    return new Promise(resolve => {
+      this.cancelMotion = resolve;
+      const tick = (now: number): void => {
+        const elapsed = Math.min(1, (now - started) / duration);
+        const eased = 1 - Math.pow(1 - elapsed, 3);
+        this.paint(start + (target - start) * eased);
+        this.warm();
+        if (elapsed < 1) this.animationFrame = requestAnimationFrame(tick);
+        else { this.cancelMotion = null; resolve(); }
+      };
+      this.animationFrame = requestAnimationFrame(tick);
+    });
+  }
+
+  private stopMotion(): void {
+    this.motionId += 1;
+    cancelAnimationFrame(this.animationFrame);
+    this.cancelMotion?.();
+    this.cancelMotion = null;
+  }
+
+  private paint(index: number): void {
+    this.visualIndex = index;
+    this.track.style.transform = `translate3d(${-index * this.size.width}px,0,0)`;
+  }
 
   private readonly input: ReaderInput = {
-    action: this.handleAction,
-    drag: (deltaX) => this.drag(deltaX),
-    release: (deltaX, velocityX) => {
-      void this.releaseDrag(deltaX, velocityX);
+    action: action => {
+      if (action === 'forward') void this.next();
+      else if (action === 'backward') void this.previous();
+      else window.HeliumReader?.onToggleControls();
     },
-    cancel: () => {
-      void this.releaseDrag(0, 0);
-    },
+    drag: deltaX => this.drag(deltaX),
+    release: (deltaX, velocityX) => this.releaseDrag(deltaX, velocityX),
+    cancel: () => { if (this.state === 'dragging') void this.navigate(Math.round(this.visualIndex), 190, this.viewer.classList.contains('reader-overview') ? 0 : undefined); },
   };
 
-  /** Move the track with the pointer, bounded to one page and only toward a loaded neighbor. */
   private drag(deltaX: number): void {
-    if (this.state !== 'ready' && this.state !== 'dragging') return;
-    const direction = deltaX < 0 ? 'forward' : 'backward';
-    const destination = this.slots[direction === 'forward' ? 2 : 0];
-    if (!destination?.page) return;
-    if (this.state === 'ready') this.setState('dragging');
-    const bounded = Math.max(
-      -this.size.width,
-      Math.min(deltaX, this.size.width),
-    );
-    this.track.style.transform = `translate3d(${-this.size.width + bounded}px,0,0)`;
+    if (this.state !== 'ready' && this.state !== 'dragging' && this.state !== 'turning') return;
+    if (this.state !== 'dragging') {
+      this.stopMotion();
+      this.dragOrigin = this.visualIndex;
+      this.setState('dragging');
+    }
+    const index = this.dragOrigin - deltaX / this.visualScale() / this.size.width;
+    this.paint(Math.max(0, Math.min(index, this.slots.length - 1)));
+    this.targetIndex = Math.round(this.visualIndex);
+    this.warm();
   }
 
-  /** Decide whether to commit the swipe, animate its remainder, and settle or restore the page. */
-  private async releaseDrag(deltaX: number, velocityX: number): Promise<void> {
+  private releaseDrag(deltaX: number, velocityX: number): void {
     if (this.state !== 'dragging') return;
-    const width = this.size.width;
-    const { bounded, direction, commit, destination } = resolveDrag(
-      deltaX,
-      velocityX,
-      width,
-    );
-    this.setState('turning');
-    const animation = this.animateDragRelease(bounded, destination, commit);
-    await animation.finished;
-    if (!commit) {
-      this.track.style.transform = `translate3d(${-width}px,0,0)`;
-      animation.cancel();
-      if (!this.isDestroyed()) this.setState('ready');
+    const velocity = velocityX / this.visualScale();
+    const overview = this.viewer.classList.contains('reader-overview');
+    const longFlick = Math.abs(deltaX / this.visualScale()) > this.size.width * 0.85 && Math.abs(velocityX) > 0.5;
+    if (overview && (Math.abs(velocityX) > 1.2 || longFlick)) {
+      void this.coast(-velocity / this.size.width * 1000);
       return;
     }
-    await this.settleTurn(direction);
+    const target = Math.abs(velocity) >= 0.5
+      ? (velocity < 0 ? Math.floor(this.visualIndex) + 1 : Math.ceil(this.visualIndex) - 1)
+      : Math.round(this.visualIndex);
+    void this.navigate(target, 220, overview ? -velocity / this.size.width * 1000 : undefined);
   }
 
-  /** Animate from the dragged offset to either the next page or the original center. */
-  private animateDragRelease(
-    bounded: number,
-    destination: number,
-    commit: boolean,
-  ): Animation {
-    const width = this.size.width;
-    return this.track.animate(
-      [
-        { transform: `translate3d(${-width + bounded}px,0,0)` },
-        { transform: `translate3d(${destination}px,0,0)` },
-      ],
-      {
-        duration: commit ? 170 : 190,
-        easing: 'cubic-bezier(.16,.86,.24,1.06)',
-        fill: 'forwards',
-      },
-    );
+  /** Coast with exponential friction, then hand the remaining velocity to a spring. */
+  private async coast(initialVelocity: number): Promise<void> {
+    this.stopMotion();
+    const motion = this.motionId;
+    this.setState('turning');
+    let velocity = Math.max(-25, Math.min(initialVelocity, 25));
+    let last = performance.now();
+    await new Promise<void>(resolve => {
+      this.cancelMotion = resolve;
+      const tick = (now: number): void => {
+        const dt = Math.max(0, (now - last) / 1000);
+        last = now;
+        const decay = Math.exp(-4.2 * dt);
+        const next = this.visualIndex + velocity * (1 - decay) / 4.2;
+        velocity *= decay;
+        const bounded = Math.max(0, Math.min(next, this.slots.length - 1));
+        this.paint(bounded);
+        this.targetIndex = Math.round(Math.max(0, Math.min(bounded + velocity / 4.2, this.slots.length - 1)));
+        this.warm();
+        if (next !== bounded || Math.abs(velocity) < 0.16) {
+          if (next !== bounded) velocity = 0;
+          this.cancelMotion = null;
+          resolve();
+        } else this.animationFrame = requestAnimationFrame(tick);
+      };
+      this.animationFrame = requestAnimationFrame(tick);
+    });
+    if (motion !== this.motionId || this.isDestroyed()) return;
+    await this.navigate(Math.round(this.visualIndex), 0, velocity);
   }
 
-  /** Send the current locator and progress to Android for reading-position persistence. */
+  /** Underdamped spring: continuous position and velocity with a small settling overshoot. */
+  private animateSpring(target: number, initialVelocity: number): Promise<void> {
+    const displacement = this.visualIndex - target;
+    const damping = 11.7;
+    const frequency = Math.sqrt(18 * 18 - damping * damping);
+    const sine = (initialVelocity + damping * displacement) / frequency;
+    const started = performance.now();
+    return new Promise(resolve => {
+      this.cancelMotion = resolve;
+      const tick = (now: number): void => {
+        const t = (now - started) / 1000;
+        const decay = Math.exp(-damping * t);
+        const wave = displacement * Math.cos(frequency * t) + sine * Math.sin(frequency * t);
+        const offset = decay * wave;
+        const velocity = decay * (-damping * wave + frequency * (-displacement * Math.sin(frequency * t) + sine * Math.cos(frequency * t)));
+        this.paint(Math.max(0, Math.min(target + offset, this.slots.length - 1)));
+        this.warm();
+        if ((Math.abs(offset) < 0.0006 && Math.abs(velocity) < 0.015) || t >= 1.2) {
+          this.paint(target);
+          this.cancelMotion = null;
+          resolve();
+        } else this.animationFrame = requestAnimationFrame(tick);
+      };
+      this.animationFrame = requestAnimationFrame(tick);
+    });
+  }
+
+  private visualScale(): number {
+    return this.viewer.getBoundingClientRect().width / this.size.width || 1;
+  }
+
   private report(page: RenderedPage): void {
     window.HeliumReader?.onRelocated(page.locator, page.progress);
+    const position = this.publication.pagePosition(page);
+    window.HeliumReader?.onPagination(position.current, position.total);
   }
 
-  /** Publish the viewport state and resume held navigation whenever it becomes ready. */
   private setState(state: ReaderState): void {
     this.state = state;
     this.viewer.dataset.readerState = state;
-    // Resume from actual readiness, never queue key-repeat events or use a timer.
-    if (state === 'ready') this.continueHeldTurn();
+    if (state === 'ready' && !this.drainUpdates()) this.continueHeldTurn();
   }
 
-  /** Check whether this viewport has been permanently disposed. */
-  private isDestroyed(): boolean {
-    return this.state === 'destroyed';
+  private fail(error: unknown): void {
+    if (this.isDestroyed()) return;
+    this.heldDirection = null;
+    debugLog('reader-error', String(error));
+    window.HeliumReader?.onReaderError('RENDER_FAILED', String(error));
+    this.setState('ready');
   }
 
-  /** Update carousel CSS dimensions and reset its offset to the center slot. */
-  private applySize(size: ViewportSize): void {
-    this.track.style.setProperty('--reader-width', `${size.width}px`);
-    this.track.style.setProperty('--reader-height', `${size.height}px`);
-    this.track.style.transform = `translate3d(${-size.width}px,0,0)`;
-  }
-}
+  private isDestroyed(): boolean { return this.state === 'destroyed'; }
 
-/** Use swipe distance and velocity to choose direction, commitment, and final track position. */
-function resolveDrag(deltaX: number, velocityX: number, width: number) {
-  const bounded = Math.max(-width, Math.min(deltaX, width));
-  const isFlick = Math.abs(velocityX) >= 0.5;
-  const directionSignal = isFlick ? velocityX : bounded;
-  const direction: TurnDirection = directionSignal < 0 ? 'forward' : 'backward';
-  const commit = Math.abs(bounded) >= width * 0.5 || isFlick;
-  const destination = commit
-    ? direction === 'forward'
-      ? -2 * width
-      : 0
-    : -width;
-  return { bounded, direction, commit, destination };
+  private applySize(): void {
+    this.track.style.setProperty('--reader-width', `${this.size.width}px`);
+    this.track.style.setProperty('--reader-height', `${this.size.height}px`);
+  }
 }
 
 // Replacing srcdoc discards the previous document and its input listeners.

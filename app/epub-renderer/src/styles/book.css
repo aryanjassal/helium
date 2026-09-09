@@ -41,7 +41,6 @@ body :is(div, p, li, blockquote, dd, dt, figcaption, td, th, span, a, h1, h2, h3
 
 body,
 body :is(div, p, li, blockquote, dd, dt) {
-  text-align: var(--book-text-align) !important;
   letter-spacing: var(--book-letter-spacing) !important;
   word-spacing: var(--book-word-spacing) !important;
 }
@@ -60,5 +59,20 @@ body :is(pre, code, kbd, samp) * {
   font-family: monospace !important;
   font-size: inherit !important;
   line-height: normal !important;
-  text-align: start !important;
+}
+
+/* An inherited fallback only. Publisher alignment wins, including on html/body. */
+@layer helium-alignment-defaults {
+  :where(html) {
+    text-align: var(--book-text-align);
+  }
+
+  :where(pre, code, kbd, samp) {
+    text-align: start;
+  }
+}
+
+/* Titles are centered independently of the prose alignment preference. */
+body :is(h1, h2, h3, h4, h5, h6, [epub\:type~="title"], [epub\:type~="fulltitle"], [role="doc-subtitle"]) {
+  text-align: center !important;
 }

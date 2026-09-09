@@ -40,6 +40,7 @@ import com.elementite.helium.data.reader.EpubReaderEngine
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.net.toUri
+import com.elementite.helium.model.ReadingSettings
 import com.elementite.helium.R
 import com.elementite.helium.ui.components.CoverLoadState
 import com.elementite.helium.ui.components.rememberBookCover
@@ -49,17 +50,20 @@ fun ReaderScreen(
     uiState: ReaderUiState,
     onBack: () -> Unit,
     onReady: () -> Unit,
+    onSettingsChange: (ReadingSettings) -> Unit,
     onRelocated: (String, Double) -> Unit,
     onError: (String) -> Unit,
     onVolumeHandlerChange: (((Boolean?) -> Unit)?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val book = uiState.book
-    if (book == null) {
+    val settings = uiState.settings
+    if (book == null || settings == null) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 when {
                     uiState.isBookMissing -> stringResource(R.string.book_missing)
+                    uiState.settingsError != null -> uiState.settingsError
                     uiState.error != null -> uiState.error
                     else -> stringResource(R.string.loading_book)
                 }
@@ -69,15 +73,20 @@ fun ReaderScreen(
     }
 
     val context = LocalContext.current
-    val backgroundColor = MaterialTheme.colorScheme.background.toCssHex()
-    val foregroundColor = MaterialTheme.colorScheme.onBackground.toCssHex()
+    var settingsVisible by remember(book.id) { mutableStateOf(false) }
+    var currentPage by remember(book.id) { mutableStateOf(0) }
+    var totalPages by remember(book.id) { mutableStateOf(0) }
+    val initialTheme = remember(book.id) { settings.theme }
+    val backgroundColor = initialTheme.background
+    val foregroundColor = initialTheme.foreground
     val accentColor = MaterialTheme.colorScheme.primary.toCssHex()
     var rendererReady by remember(book.id, backgroundColor, foregroundColor, accentColor) {
         mutableStateOf(false)
     }
     var controlsVisible by remember(book.id) { mutableStateOf(false) }
     BackHandler {
-        if (controlsVisible) controlsVisible = false else onBack()
+        if (settingsVisible) settingsVisible = false
+        else if (controlsVisible) controlsVisible = false else onBack()
     }
     val view = LocalView.current
     DisposableEffect(view) {
@@ -85,7 +94,14 @@ fun ReaderScreen(
         val controller = window?.let { WindowInsetsControllerCompat(it, view) }
         controller?.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+        val contrastEnforced = if (android.os.Build.VERSION.SDK_INT >= 29) window?.isNavigationBarContrastEnforced else null
+        if (android.os.Build.VERSION.SDK_INT >= 29) window?.isNavigationBarContrastEnforced = false
+        onDispose {
+            if (android.os.Build.VERSION.SDK_INT >= 29 && contrastEnforced != null) {
+                window?.isNavigationBarContrastEnforced = contrastEnforced
+            }
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
     androidx.compose.runtime.LaunchedEffect(view, controlsVisible) {
         val window = view.context.findActivity()?.window ?: return@LaunchedEffect
@@ -101,7 +117,12 @@ fun ReaderScreen(
             backgroundColor = backgroundColor,
             foregroundColor = foregroundColor,
             accentColor = accentColor,
+            initialStyle = settings.rendererJson(),
             listener = object : EpubReaderEngine.Listener {
+                override fun onPagination(current: Int, total: Int) {
+                    currentPage = current
+                    totalPages = total
+                }
                 override fun onReady() {
                     rendererReady = true
                     onReady()
@@ -120,6 +141,26 @@ fun ReaderScreen(
         onDispose {
             onVolumeHandlerChange(null)
             engine.destroy()
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(engine, rendererReady, controlsVisible) {
+        if (rendererReady) engine.setOverview(controlsVisible)
+    }
+    val styleJson = settings.rendererJson()
+    androidx.compose.runtime.LaunchedEffect(engine, rendererReady, styleJson) {
+        if (rendererReady) engine.setReadingStyle(styleJson)
+    }
+    DisposableEffect(view, settings.brightness) {
+        val window = view.context.findActivity()?.window
+        val original = window?.attributes?.screenBrightness
+        if (window != null) {
+            window.attributes = window.attributes.apply { screenBrightness = settings.brightness ?: -1f }
+        }
+        onDispose {
+            if (window != null && original != null) {
+                window.attributes = window.attributes.apply { screenBrightness = original }
+            }
         }
     }
 
@@ -171,7 +212,7 @@ fun ReaderScreen(
             )
         }
 
-        uiState.error?.let { message ->
+        (uiState.error ?: uiState.settingsError)?.let { message ->
             Surface(
                 modifier = Modifier.align(Alignment.Center).padding(32.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -183,11 +224,16 @@ fun ReaderScreen(
 
         ReaderControls(
             visible = controlsVisible,
-            title = book.title,
-            progress = uiState.progress,
+            currentPage = currentPage,
+            totalPages = totalPages,
             onBack = onBack,
-            onDismiss = { controlsVisible = false }
+            onSettings = { settingsVisible = true },
+            onSeek = engine::seekPage,
+            onScrub = engine::scrubPage
         )
+        if (settingsVisible) {
+            ReaderSettingsSheet(settings, onChange = onSettingsChange, onDismiss = { settingsVisible = false })
+        }
     }
 }
 

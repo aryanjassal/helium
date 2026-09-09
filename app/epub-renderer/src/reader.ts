@@ -1,3 +1,4 @@
+import type { ReadingStyle } from './epub-publication';
 import type { Book } from '@likecoin/epub-ts';
 import type { PublicationLocation, ViewportSize } from './reader-viewport';
 
@@ -24,7 +25,10 @@ const FETCH_CACHE_POLICY = 'no-store';
 // book, its viewport, and the active background colour are module-level
 // singletons.
 let readerViewport: ReaderViewport | null = null;
+let activePublication: EpubPublication | null = null;
 let activeBook: Book | null = null;
+let requestedStyle = '';
+let openGeneration = 0;
 let currentBackground = DEFAULT_TEXT_COLOR;
 
 /**
@@ -41,13 +45,17 @@ export async function openBook(
   background: string = DEFAULT_TEXT_COLOR,
   foreground: string = DEFAULT_FOREGROUND_COLOR,
   accent: string = DEFAULT_ACCENT_COLOR,
+  style?: ReadingStyle,
 ): Promise<void> {
   closeBook();
-  currentBackground = background;
+  const generation = openGeneration;
+  requestedStyle = JSON.stringify(style);
+  currentBackground = style?.background ?? background;
 
   try {
     const size = applyMeasuredLayout();
     const book = await openEpub(url);
+    if (generation !== openGeneration) { book.destroy(); return; }
     activeBook = book;
 
     // Await the book's lifecycle promises so the book is fully open, its
@@ -57,17 +65,21 @@ export async function openBook(
     await book.replacementsReady;
     await book.locations.generate(1000);
 
+    if (generation !== openGeneration) return;
     const publication = new EpubPublication(
       book,
       background,
       foreground,
       accent,
     );
+    if (style) publication.setStyle(style);
+    activePublication = publication;
     readerViewport = new ReaderViewport(requireViewer(), size, publication);
     await readerViewport.open(parseLocator(locator));
 
-    window.HeliumReader?.onBookReady();
+    if (generation === openGeneration) window.HeliumReader?.onBookReady();
   } catch (error) {
+    if (generation !== openGeneration) return;
     debugLog(
       'open-book-error',
       error instanceof Error ? (error.stack ?? error.message) : error,
@@ -183,6 +195,9 @@ export function resizeReader(): void {
  * no book is open.
  */
 export function closeBook(): void {
+  openGeneration += 1;
+  activePublication?.destroy();
+  activePublication = null;
   readerViewport?.destroy();
   readerViewport = null;
   activeBook?.destroy();
@@ -243,4 +258,29 @@ function reportReaderError(error: unknown): void {
     errorCode(error),
     error instanceof Error ? error.message : String(error),
   );
+}
+
+/** Overview is a transform of the real pages, so opening controls never repaginates. */
+export function setOverview(visible: boolean): void {
+  requireViewer().classList.toggle('reader-overview', visible);
+}
+
+export function setReadingStyle(style: ReadingStyle): void {
+  const key = JSON.stringify(style);
+  if (requestedStyle === key) return;
+  requestedStyle = key;
+  readerViewport?.configure(() => {
+    activePublication?.setStyle(style);
+    currentBackground = style.background;
+    document.documentElement.style.setProperty('--reader-background', currentBackground);
+  });
+}
+
+export function seekPage(page: number): void {
+  if (!Number.isFinite(page)) return;
+  readerViewport?.goTo(() => activePublication!.locationForPage(page));
+}
+
+export function scrubPage(page: number, finished = false): void {
+  readerViewport?.scrubTo(page, finished);
 }

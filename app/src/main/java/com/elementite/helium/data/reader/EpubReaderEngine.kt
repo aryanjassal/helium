@@ -25,12 +25,14 @@ class EpubReaderEngine(
     private val backgroundColor: String,
     private val foregroundColor: String,
     private val accentColor: String,
+    private val initialStyle: String,
     private val listener: Listener
 ) {
     private var rendererStarted = false
     private var rendererGone = false
 
     interface Listener {
+        fun onPagination(current: Int, total: Int)
         fun onReady()
         fun onRelocated(locator: String, progress: Double)
         fun onToggleControls()
@@ -80,7 +82,7 @@ class EpubReaderEngine(
                         "${locator?.let(JSONObject::quote) ?: "null"}, " +
                         "${JSONObject.quote(backgroundColor)}, " +
                         "${JSONObject.quote(foregroundColor)}, " +
-                        "${JSONObject.quote(accentColor)});",
+                        "${JSONObject.quote(accentColor)}, $initialStyle);",
                     null
                 )
             }
@@ -107,6 +109,22 @@ class EpubReaderEngine(
         webView.evaluateJavascript("window.HeliumEpub?.setVolumeDirection($direction);", null)
     }
 
+    fun setOverview(visible: Boolean) {
+        if (!rendererGone) webView.evaluateJavascript("window.HeliumEpub?.setOverview($visible);", null)
+    }
+
+    fun setReadingStyle(json: String) {
+        if (!rendererGone) webView.evaluateJavascript("window.HeliumEpub?.setReadingStyle($json);", null)
+    }
+
+    fun scrubPage(page: Float, finished: Boolean) {
+        if (!rendererGone && page.isFinite()) webView.evaluateJavascript("window.HeliumEpub?.scrubPage($page, $finished);", null)
+    }
+
+    fun seekPage(page: Int) {
+        if (!rendererGone) webView.evaluateJavascript("window.HeliumEpub?.seekPage($page);", null)
+    }
+
     fun next() = evaluate("nextPage")
 
     fun previous() = evaluate("previousPage")
@@ -126,6 +144,11 @@ class EpubReaderEngine(
     }
 
     private inner class ReaderBridge {
+        @JavascriptInterface
+        fun onPagination(current: Int, total: Int) = webView.post {
+            listener.onPagination(current, total)
+        }
+
         @JavascriptInterface
         fun onBookReady() = webView.post {
             resize()

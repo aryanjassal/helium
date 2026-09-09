@@ -1,3 +1,4 @@
+import { test } from 'node:test';
 import { RuleTester } from 'eslint';
 import stylistic from '@stylistic/eslint-plugin';
 import babelParser from '@babel/eslint-parser';
@@ -17,7 +18,9 @@ const tester = new RuleTester({
   },
 });
 
-tester.run(
+const runRule = (name, rule, cases) => test(name, () => tester.run(name, rule, cases));
+
+runRule(
   'explicit-member-accessibility',
   conventions.rules['explicit-member-accessibility'],
   {
@@ -52,7 +55,7 @@ tester.run(
   },
 );
 
-tester.run(
+runRule(
   'const-local-functions',
   conventions.rules['const-local-functions'],
   {
@@ -88,7 +91,7 @@ tester.run(
   },
 );
 
-tester.run('single-quotes', stylistic.rules.quotes, {
+runRule('single-quotes', stylistic.rules.quotes, {
   valid: [{ code: "const title = 'Book';", options: ['single'] }],
   invalid: [
     {
@@ -100,7 +103,7 @@ tester.run('single-quotes', stylistic.rules.quotes, {
   ],
 });
 
-tester.run('type-imports-first', conventions.rules['type-imports-first'], {
+runRule('type-imports-first', conventions.rules['type-imports-first'], {
   valid: [
     "import type { Book } from 'epub'; import { open } from 'epub';",
     "import type { Book as EpubBook } from 'epub';",
@@ -126,4 +129,3 @@ tester.run('type-imports-first', conventions.rules['type-imports-first'], {
     },
   ],
 });
-console.log('Lint convention checks passed.');

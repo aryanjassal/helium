@@ -1,0 +1,95 @@
+import type { Book } from '@likecoin/epub-ts';
+import type { ReadingStyle } from '../../../src/epub-publication';
+import type { Publication, PublicationLocation, RenderedPage } from '../../../src/reader-viewport';
+
+import { EpubPublication } from '../../../src/epub-publication';
+import alignmentHtml from './alignment.html?raw';
+
+export const defaultStyle: ReadingStyle = {
+  fontFamily: 'serif', fontSize: 18, lineHeight: 1.6,
+  alignment: 'left', background: '#181818', foreground: '#dadada',
+};
+
+export type PublisherAlignment = 'none' | 'body-right' | 'body-left-important' | 'html-center';
+
+/** Supply already-loaded chapter markup; EPUB archive parsing is outside these layout tests. */
+export function prosePublication(style: ReadingStyle, alignment?: PublisherAlignment): EpubPublication {
+  const markup = alignment === undefined ? [140, 90, 110].map(paragraphs) : [alignmentChapter(alignment)];
+  const chapters = markup.map((html, index) => ({
+    cfiBase: `/6/${(index + 1) * 2}`,
+    render: async () => html,
+  }));
+  // This fixture implements the small loaded-book contract consumed by EpubPublication.
+  const book = {
+    spine: { length: chapters.length, get: (index: number) => chapters[index] },
+    load() {},
+    locations: { percentageFromCfi: () => 0.5 },
+  } as unknown as Book;
+  const publication = new EpubPublication(book, style.background, style.foreground, '#bb99ff');
+  publication.setStyle(style);
+  return publication;
+}
+
+function paragraphs(count: number): string {
+  const chapter = document.implementation.createHTMLDocument('Pagination fixture');
+  for (let index = 0; index < count; index += 1) {
+    const paragraph = chapter.createElement('p');
+    paragraph.textContent = `Paragraph ${index + 1}. The quiet reader turned a page and continued through the story.`;
+    chapter.body.append(paragraph);
+  }
+  return chapter.documentElement.outerHTML;
+}
+
+function alignmentChapter(alignment: PublisherAlignment): string {
+  const chapter = new DOMParser().parseFromString(alignmentHtml, 'text/html');
+  const rules = {
+    none: '', 'body-right': 'body { text-align: right; }',
+    'body-left-important': 'body { text-align: left !important; }',
+    'html-center': 'html { text-align: center; }',
+  };
+  const stylesheet = chapter.createElement('style');
+  stylesheet.textContent = rules[alignment];
+  chapter.head.append(stylesheet);
+  return chapter.documentElement.outerHTML;
+}
+
+/** Cheap pages isolate cache/navigation behavior from font, image, and chapter layout cost. */
+export class LargePublication implements Publication {
+  private readonly gates = new Map<number, { wait: Promise<void>; release: () => void }>();
+
+  public async prepare(): Promise<void> {}
+
+  public async render(_frame: HTMLIFrameElement, location: PublicationLocation): Promise<RenderedPage> {
+    const page = typeof location.page === 'number' ? location.page : 0;
+    await this.gates.get(page + 1)?.wait;
+    return { section: 0, page, pageCount: 1001, locator: `page-${page}`, progress: page / 1000 };
+  }
+
+  public pagePosition(page: RenderedPage): { current: number; total: number } {
+    return { current: page.page + 1, total: 1001 };
+  }
+
+  public pageNumber(location: PublicationLocation): number {
+    return Number(location.page ?? 0) + 1;
+  }
+
+  public locationForPage(number: number): PublicationLocation {
+    return { section: 0, page: number - 1 };
+  }
+
+  public block(page: number): void {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    this.gates.set(page, { wait, release });
+  }
+
+  public release(page: number): void {
+    this.gates.get(page)?.release();
+    this.gates.delete(page);
+  }
+
+  public destroy(): void {
+    for (const gate of this.gates.values()) gate.release();
+    this.gates.clear();
+  }
+}

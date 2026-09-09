@@ -13,16 +13,92 @@ import type {
 import { EpubCFI } from '@likecoin/epub-ts';
 import { loadFrame } from './reader-viewport';
 import { clamp } from './utils';
+import { installReaderInput } from './reader-input';
 
 import bookCss from './styles/book.css?raw';
 import publicationLayoutCss from './styles/publication-layout.css?raw';
 
-const DRAG_THRESHOLD_PX = 12;
-const HORIZONTAL_DRAG_RATIO = 1.15;
-const MAX_TAP_DURATION_MS = 450;
-const RELEASE_VELOCITY_WINDOW_MS = 80;
+export type ReadingStyle = {
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+  alignment: string;
+  background: string;
+  foreground: string;
+};
 
 export class EpubPublication implements Publication {
+  private counts: number[] = [];
+  private layoutKey = '';
+  private disposed = false;
+  private style: ReadingStyle | null = null;
+
+  public setStyle(style: ReadingStyle): void {
+    this.style = style;
+  }
+
+  public destroy(): void {
+    this.disposed = true;
+  }
+
+  /** Measure every chapter using the same layout and resource settling as visible pages. */
+  public async prepare(size: ViewportSize): Promise<void> {
+    const key = JSON.stringify([size, this.style]);
+    if (this.layoutKey === key) return;
+    window.HeliumReader?.onPagination(0, 0);
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.style.cssText = `position:absolute;left:-100000px;visibility:hidden;width:${size.width}px;height:${size.height}px;border:0`;
+    document.body.append(frame);
+    const counts: number[] = [];
+    try {
+      for (let section = 0; section < this.book.spine.length; section += 1) {
+        if (this.disposed) return;
+        const chapter = await this.prepareSection(frame, section, size);
+        if (this.disposed) return;
+        counts.push(measurePageCount(chapter, size));
+      }
+      this.counts = counts;
+      this.layoutKey = key;
+    } finally {
+      frame.remove();
+    }
+  }
+
+  public pagePosition(page: RenderedPage): { current: number; total: number } {
+    return {
+      current:
+        this.counts
+          .slice(0, page.section)
+          .reduce((sum, count) => sum + count, 0) +
+        page.page +
+        1,
+      total: this.counts.reduce((sum, count) => sum + count, 0),
+    };
+  }
+
+  public pageNumber(location: PublicationLocation): number {
+    const section = clamp(location.section, 0, this.counts.length - 1);
+    const page =
+      location.page === 'last'
+        ? this.counts[section] - 1
+        : (location.page ?? 0);
+    return (
+      this.counts.slice(0, section).reduce((sum, count) => sum + count, 0) +
+      page +
+      1
+    );
+  }
+
+  public locationForPage(number: number): PublicationLocation {
+    let page = Math.max(0, Math.round(number) - 1);
+    for (let section = 0; section < this.counts.length; section += 1) {
+      if (page < this.counts[section]) return { section, page };
+      page -= this.counts[section];
+    }
+    return { section: Math.max(0, this.counts.length - 1), page: 'last' };
+  }
+
   private readonly sectionHtml = new Map<number, Promise<string>>();
 
   public constructor(
@@ -96,10 +172,20 @@ export class EpubPublication implements Publication {
     applyReadingStyle(
       document,
       size,
-      this.background,
-      this.foreground,
+      this.style?.background ?? this.background,
+      this.style?.foreground ?? this.foreground,
       this.accent,
     );
+    if (this.style) {
+      const variables = document.documentElement.style;
+      variables.setProperty('--book-font-family', this.style.fontFamily);
+      variables.setProperty('--book-font-size', `${this.style.fontSize}px`);
+      variables.setProperty(
+        '--book-line-height',
+        String(this.style.lineHeight),
+      );
+      variables.setProperty('--book-text-align', this.style.alignment);
+    }
     // Font and image layout must settle before pagination or CFI measurements.
     await waitForResources(document);
     return document;
@@ -207,10 +293,16 @@ function locatorForPage(
   size: ViewportSize,
 ): string {
   const section = book.spine.get(sectionIndex);
-  if (!section?.cfiBase) return `epubcfi(/6/${(sectionIndex + 1) * 2}!)`;
+  if (!section?.cfiBase) {
+    return `epubcfi(/6/${(sectionIndex + 1) * 2}!)`;
+  }
+
   const pageLeft = page * size.width;
   const textRange = findPageTextRange(document, pageLeft, size.width);
-  if (textRange) return new EpubCFI(textRange, section.cfiBase).toString();
+  if (textRange) {
+    return new EpubCFI(textRange, section.cfiBase).toString();
+  }
+
   // Image-only pages still need a stable locator; empty pages fall back to the body.
   const visual = Array.from(
     document.body.querySelectorAll('img,svg,video,figure'),
@@ -218,7 +310,10 @@ function locatorForPage(
     const rect = element.getBoundingClientRect();
     return rect.right > pageLeft + 1 && rect.left < pageLeft + size.width;
   });
-  if (visual) return new EpubCFI(visual, section.cfiBase).toString();
+
+  if (visual) {
+    return new EpubCFI(visual, section.cfiBase).toString();
+  }
   return new EpubCFI(document.body, section.cfiBase).toString();
 }
 
@@ -238,11 +333,13 @@ function findPageTextRange(
           : NodeFilter.FILTER_REJECT,
     },
   );
+
   let node: Node | null;
   while ((node = walker.nextNode())) {
     const range = document.createRange();
     range.selectNodeContents(node);
     const rects = Array.from(range.getClientRects());
+
     if (
       rects.some(
         (rect) => rect.right > pageLeft + 1 && rect.left < pageLeft + width,
@@ -263,128 +360,24 @@ function rangeAtPageStart(
   const textLength = node.textContent?.length ?? 0;
   let low = 0;
   let high = Math.max(0, textLength - 1);
+
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
     const probe = document.createRange();
     probe.setStart(node, middle);
     probe.setEnd(node, Math.min(textLength, middle + 1));
-    if (probe.getBoundingClientRect().right <= pageLeft + 1) low = middle + 1;
-    else high = middle;
+
+    if (probe.getBoundingClientRect().right <= pageLeft + 1) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
   }
+
   const result = document.createRange();
   result.setStart(node, low);
   result.collapse(true);
   return result;
-}
-
-/** Listeners belong to the current iframe document and disappear when srcdoc is replaced. */
-function installReaderInput(document: Document, input: ReaderInput): void {
-  const handlers = createPointerHandlers(document, input);
-  document.addEventListener('pointerdown', handlers.onPointerDown, {
-    passive: true,
-  });
-  // Horizontal drags suppress native scrolling; other gestures retain browser behavior.
-  document.addEventListener('pointermove', handlers.onPointerMove, {
-    passive: false,
-  });
-  document.addEventListener('pointerup', handlers.onPointerUp, {
-    passive: true,
-  });
-  document.addEventListener('pointercancel', input.cancel, { passive: true });
-}
-
-/** Keep gesture position, timing, and smoothed velocity together for one chapter document. */
-function createPointerHandlers(document: Document, input: ReaderInput) {
-  let startX = 0;
-  let startY = 0;
-  let startedAt = 0;
-  let moved = false;
-  let lastX = 0;
-  let lastTime = 0;
-  let velocityX = 0;
-
-  /** Start a gesture and reset its movement and velocity history. */
-  const onPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0) return;
-    // Screen coordinates remain stable while the containing iframe moves.
-    // clientX/clientY are iframe-relative and create a feedback loop here.
-    startX = event.screenX;
-    startY = event.screenY;
-    startedAt = performance.now();
-    lastX = event.screenX;
-    lastTime = startedAt;
-    velocityX = 0;
-    moved = false;
-  };
-
-  /** Update drag velocity and hand predominantly horizontal movement to the carousel. */
-  const onPointerMove = (event: PointerEvent): void => {
-    const dx = event.screenX - startX;
-    const dy = event.screenY - startY;
-    const now = performance.now();
-    const elapsedSinceSample = now - lastTime;
-    if (elapsedSinceSample > 0) {
-      const instantaneousVelocity =
-        (event.screenX - lastX) / elapsedSinceSample;
-      velocityX = velocityX * 0.55 + instantaneousVelocity * 0.45;
-      lastX = event.screenX;
-      lastTime = now;
-    }
-    moved ||=
-      Math.abs(dx) > DRAG_THRESHOLD_PX || Math.abs(dy) > DRAG_THRESHOLD_PX;
-    if (
-      Math.abs(dx) > DRAG_THRESHOLD_PX &&
-      Math.abs(dx) > Math.abs(dy) * HORIZONTAL_DRAG_RATIO
-    ) {
-      event.preventDefault();
-      input.drag(dx);
-    }
-  };
-
-  /** Finish a swipe or dispatch a short tap, leaving selection and interactive elements alone. */
-  const onPointerUp = (event: PointerEvent): void => {
-    const selection = document.getSelection();
-    if (selection && !selection.isCollapsed) {
-      input.cancel();
-      return;
-    }
-    const dx = event.screenX - startX;
-    const dy = event.screenY - startY;
-    const elapsed = performance.now() - startedAt;
-    if (moved && Math.abs(dx) > Math.abs(dy) * HORIZONTAL_DRAG_RATIO) {
-      const finalElapsed = performance.now() - lastTime;
-      if (finalElapsed > 0 && finalElapsed < RELEASE_VELOCITY_WINDOW_MS) {
-        velocityX =
-          velocityX * 0.7 + ((event.screenX - lastX) / finalElapsed) * 0.3;
-      }
-      input.release(dx, velocityX);
-      return;
-    }
-    if (
-      moved ||
-      elapsed > MAX_TAP_DURATION_MS ||
-      (event.target as Element | null)?.closest(
-        'a,button,input,textarea,select',
-      )
-    )
-      return;
-    /** Map the left, middle, and right screen thirds to previous page, controls, and next page. */
-    dispatchTap(document, input, event.screenX);
-  };
-
-  return { onPointerDown, onPointerMove, onPointerUp };
-}
-
-function dispatchTap(
-  document: Document,
-  input: ReaderInput,
-  screenX: number,
-): void {
-  const screenWidth =
-    document.defaultView?.screen.width || document.documentElement.clientWidth;
-  if (screenX < screenWidth / 3) input.action('backward');
-  else if (screenX > (screenWidth * 2) / 3) input.action('forward');
-  else input.action('toggle-controls');
 }
 
 /** Wait for image decoding, fonts, and two rendering frames before measuring pagination. */
