@@ -11,6 +11,8 @@ export type OpenOptions = {
   page?: number;
   style?: Partial<ReadingStyle>;
   publisherAlignment?: PublisherAlignment;
+  cacheKey?: string;
+  blockBackgroundPagination?: boolean;
 };
 
 const viewer = document.querySelector<HTMLDivElement>('#viewer')!;
@@ -19,6 +21,7 @@ let publication: ReturnType<typeof prosePublication> | LargePublication;
 let size: ViewportSize;
 let style = defaultStyle;
 let position = { current: 0, total: 0 };
+let releaseBackgroundPagination: (() => void) | null = null;
 
 window.HeliumReader = {
   onBookReady() {}, onRelocated() {}, onToggleControls() {},
@@ -32,7 +35,13 @@ const readerTest = {
     style = { ...defaultStyle, ...options.style };
     size = { width: innerWidth, height: innerHeight };
     this.layout(size);
-    publication = options.kind === 'large' ? new LargePublication() : prosePublication(style, options.publisherAlignment);
+    let backgroundGate: Promise<void> | undefined;
+    if (options.blockBackgroundPagination) {
+      backgroundGate = new Promise(resolve => { releaseBackgroundPagination = resolve; });
+    } else releaseBackgroundPagination = null;
+    publication = options.kind === 'large'
+      ? new LargePublication()
+      : prosePublication(style, options.publisherAlignment, options.cacheKey, backgroundGate);
     viewport = new ReaderViewport(viewer, size, publication);
     await viewport.open({ section: 0, page: (options.page ?? 1) - 1 });
   },
@@ -48,7 +57,8 @@ const readerTest = {
     const prose = publication;
     viewport.configure(() => prose.setStyle(style));
   },
-  overview() { viewer.classList.add('reader-overview'); },
+  overview() { viewport.setOverview(true); },
+  reading() { viewport.setOverview(false); },
   seek(page: number) { viewport.goTo(() => publication.locationForPage(page)); },
   scrub(page: number, finished = false) { viewport.scrubTo(page, finished); },
   next() { return viewport.next(); },
@@ -56,6 +66,10 @@ const readerTest = {
   hold(direction: 'forward' | 'backward' | null) { viewport.setHeldDirection(direction); },
   block(page: number) { if (publication instanceof LargePublication) publication.block(page); },
   release(page: number) { if (publication instanceof LargePublication) publication.release(page); },
+  releaseBackgroundPagination() {
+    releaseBackgroundPagination?.();
+    releaseBackgroundPagination = null;
+  },
   snapshot() {
     const track = viewer.querySelector<HTMLElement>('#helium-page-track')!;
     const offset = new DOMMatrix(getComputedStyle(track).transform).m41;
@@ -63,6 +77,9 @@ const readerTest = {
       .filter(frame => frame.style.visibility === 'visible')
       .map(frame => Number((frame.parentElement as HTMLElement).dataset.page));
     return { ...position, visualPage: 1 - offset / size.width, loadedPages,
+      paginationComplete: 'paginationComplete' in publication
+        ? publication.paginationComplete()
+        : true,
       frameCount: viewer.querySelectorAll('iframe').length, cardCount: viewer.children[0].children.length };
   },
   async walkPages() {

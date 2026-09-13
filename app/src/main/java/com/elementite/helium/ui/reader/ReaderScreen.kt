@@ -40,6 +40,7 @@ import com.elementite.helium.data.reader.EpubReaderEngine
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.net.toUri
+import androidx.core.graphics.toColorInt
 import com.elementite.helium.model.ReadingSettings
 import com.elementite.helium.R
 import com.elementite.helium.ui.components.CoverLoadState
@@ -113,7 +114,9 @@ fun ReaderScreen(
         EpubReaderEngine(
             context = context,
             sourceUri = book.sourceUri.toUri(),
+            contentHash = book.contentHash,
             locator = book.locator,
+            initialProgress = book.progress,
             backgroundColor = backgroundColor,
             foregroundColor = foregroundColor,
             accentColor = accentColor,
@@ -151,6 +154,9 @@ fun ReaderScreen(
     androidx.compose.runtime.LaunchedEffect(engine, rendererReady, styleJson) {
         if (rendererReady) engine.setReadingStyle(styleJson)
     }
+    androidx.compose.runtime.LaunchedEffect(engine, rendererReady, settings.pageAnimation) {
+        if (rendererReady) engine.setPageAnimation(settings.pageAnimation.name.lowercase())
+    }
     DisposableEffect(view, settings.brightness) {
         val window = view.context.findActivity()?.window
         val original = window?.attributes?.screenBrightness
@@ -166,9 +172,14 @@ fun ReaderScreen(
 
     val cover = rememberBookCover(book)
 
-    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val readerSurroundColor = if (controlsVisible) {
+        MaterialTheme.colorScheme.background
+    } else {
+        Color(settings.theme.background.toColorInt())
+    }
+    Box(modifier = modifier.fillMaxSize().background(readerSurroundColor)) {
         AndroidView(
-            factory = { engine.webView },
+            factory = { engine.view },
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.displayCutout)

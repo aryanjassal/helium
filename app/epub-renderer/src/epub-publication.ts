@@ -11,9 +11,11 @@ import type {
 } from './reader-viewport';
 
 import { EpubCFI } from '@likecoin/epub-ts';
+import { debugLog } from './debug';
 import { loadFrame } from './reader-viewport';
 import { clamp } from './utils';
 import { installReaderInput } from './reader-input';
+import { loadPageCounts, savePageCounts } from './reader-cache';
 
 import bookCss from './styles/book.css?raw';
 import publicationLayoutCss from './styles/publication-layout.css?raw';
@@ -28,8 +30,12 @@ export type ReadingStyle = {
 };
 
 export class EpubPublication implements Publication {
-  private counts: number[] = [];
+  private counts: Array<number | null> = [];
   private layoutKey = '';
+  private layoutGeneration = 0;
+  private prioritySection = 0;
+  private activePaginationGeneration: number | null = null;
+  private paginationListener: (() => void) | null = null;
   private disposed = false;
   private style: ReadingStyle | null = null;
 
@@ -39,62 +45,109 @@ export class EpubPublication implements Publication {
 
   public destroy(): void {
     this.disposed = true;
+    this.layoutGeneration += 1;
   }
 
-  /** Measure every chapter using the same layout and resource settling as visible pages. */
-  public async prepare(size: ViewportSize): Promise<void> {
-    const key = JSON.stringify([size, this.style]);
+  /** Restore cached counts and let the requested chapter render without waiting for the rest. */
+  public async prepare(size: ViewportSize, location?: PublicationLocation): Promise<void> {
+    const key = paginationLayoutKey(size, this.style);
     if (this.layoutKey === key) return;
-    window.HeliumReader?.onPagination(0, 0);
+    this.layoutGeneration += 1;
+    this.layoutKey = key;
+    this.prioritySection = clamp(location?.section ?? 0, 0, this.book.spine.length - 1);
+    this.counts = loadPageCounts(this.cacheId, key, this.book.spine.length)
+      ?? Array.from({ length: this.book.spine.length }, () => null);
+  }
+
+  /** Measure missing chapters after the reader is already interactive. */
+  public startPagination(size: ViewportSize): void {
+    if (this.paginationComplete()) return;
+    const generation = this.layoutGeneration;
+    if (this.activePaginationGeneration === generation) return;
+    this.activePaginationGeneration = generation;
+    void this.measureMissingSections(size, generation)
+      .catch(error => debugLog('pagination-cache-error', String(error)))
+      .finally(() => {
+        if (this.activePaginationGeneration === generation) {
+          this.activePaginationGeneration = null;
+        }
+      });
+  }
+
+  public observePagination(listener: () => void): () => void {
+    this.paginationListener = listener;
+    return () => {
+      if (this.paginationListener === listener) this.paginationListener = null;
+    };
+  }
+
+  public paginationComplete(): boolean {
+    return this.counts.length === this.book.spine.length &&
+      this.counts.every(count => count !== null);
+  }
+
+  private async measureMissingSections(size: ViewportSize, generation: number): Promise<void> {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-same-origin');
-    frame.style.cssText = `position:absolute;left:-100000px;visibility:hidden;width:${size.width}px;height:${size.height}px;border:0`;
+    frame.style.cssText = [
+      'position:absolute;',
+      'left:-100000px;',
+      'visibility:hidden;',
+      `width:${size.width}px;`,
+      `height:${size.height}px;`,
+      'border:0;',
+    ].join('');
     document.body.append(frame);
-    const counts: number[] = [];
     try {
-      for (let section = 0; section < this.book.spine.length; section += 1) {
-        if (this.disposed) return;
+      for (const section of sectionsByDistance(this.book.spine.length, this.prioritySection)) {
+        if (this.disposed || generation !== this.layoutGeneration) return;
+        if (this.counts[section] !== null) continue;
+        await backgroundTurn();
         const chapter = await this.prepareSection(frame, section, size);
-        if (this.disposed) return;
-        counts.push(measurePageCount(chapter, size));
+        if (this.disposed || generation !== this.layoutGeneration) return;
+        this.recordPageCount(section, measurePageCount(chapter, size));
       }
-      this.counts = counts;
-      this.layoutKey = key;
+      if (generation === this.layoutGeneration && this.paginationComplete()) {
+        this.paginationListener?.();
+      }
     } finally {
       frame.remove();
     }
   }
 
   public pagePosition(page: RenderedPage): { current: number; total: number } {
+    const counts = this.effectiveCounts();
     return {
       current:
-        this.counts
+        counts
           .slice(0, page.section)
           .reduce((sum, count) => sum + count, 0) +
         page.page +
         1,
-      total: this.counts.reduce((sum, count) => sum + count, 0),
+      total: counts.reduce((sum, count) => sum + count, 0),
     };
   }
 
   public pageNumber(location: PublicationLocation): number {
+    const counts = this.effectiveCounts();
     const section = clamp(location.section, 0, this.counts.length - 1);
     const page =
       location.page === 'last'
-        ? this.counts[section] - 1
+        ? counts[section] - 1
         : (location.page ?? 0);
     return (
-      this.counts.slice(0, section).reduce((sum, count) => sum + count, 0) +
+      counts.slice(0, section).reduce((sum, count) => sum + count, 0) +
       page +
       1
     );
   }
 
   public locationForPage(number: number): PublicationLocation {
+    const counts = this.effectiveCounts();
     let page = Math.max(0, Math.round(number) - 1);
-    for (let section = 0; section < this.counts.length; section += 1) {
-      if (page < this.counts[section]) return { section, page };
-      page -= this.counts[section];
+    for (let section = 0; section < counts.length; section += 1) {
+      if (page < counts[section]) return { section, page };
+      page -= counts[section];
     }
     return { section: Math.max(0, this.counts.length - 1), page: 'last' };
   }
@@ -106,6 +159,8 @@ export class EpubPublication implements Publication {
     private readonly background: string,
     private readonly foreground: string,
     private readonly accent: string,
+    private readonly cacheId?: string,
+    private readonly fallbackProgress = 0,
   ) {}
 
   /** Prepare a chapter, locate the requested page, and position its iframe for display. */
@@ -118,6 +173,7 @@ export class EpubPublication implements Publication {
     const sectionIndex = clamp(location.section, 0, this.book.spine.length - 1);
     const childDocument = await this.prepareSection(frame, sectionIndex, size);
     const pageCount = measurePageCount(childDocument, size);
+    this.recordPageCount(sectionIndex, pageCount);
     const page = resolvePage(location, childDocument, size, pageCount);
     const locator = locatorForPage(
       this.book,
@@ -136,7 +192,8 @@ export class EpubPublication implements Publication {
       page,
       pageCount,
       locator,
-      progress: this.book.locations.percentageFromCfi(locator) ?? 0,
+      progress: this.book.locations.percentageFromCfi(locator) ??
+        clamp(this.fallbackProgress, 0, 1),
     };
   }
 
@@ -203,6 +260,46 @@ export class EpubPublication implements Publication {
     }
     return rendered;
   }
+
+  private recordPageCount(section: number, count: number): void {
+    if (this.counts[section] === count) return;
+    this.counts[section] = count;
+    savePageCounts(this.cacheId, this.layoutKey, this.counts);
+  }
+
+  private effectiveCounts(): number[] {
+    const known = this.counts.filter((count): count is number => count !== null);
+    const estimate = known.length
+      ? Math.max(1, Math.round(known.reduce((sum, count) => sum + count, 0) / known.length))
+      : 1;
+    return this.counts.map(count => count ?? estimate);
+  }
+}
+
+function paginationLayoutKey(size: ViewportSize, style: ReadingStyle | null): string {
+  return JSON.stringify([
+    size.width,
+    size.height,
+    style?.fontFamily,
+    style?.fontSize,
+    style?.lineHeight,
+    style?.alignment,
+  ]);
+}
+
+function sectionsByDistance(count: number, center: number): number[] {
+  return Array.from({ length: count }, (_, section) => section)
+    .sort((left, right) => Math.abs(left - center) - Math.abs(right - center));
+}
+
+function backgroundTurn(): Promise<void> {
+  return new Promise(resolve => {
+    if ('requestIdleCallback' in window) {
+      window.requestIdleCallback(() => resolve(), { timeout: 200 });
+    } else {
+      globalThis.setTimeout(resolve, 16);
+    }
+  });
 }
 
 /** Prefer the saved CFI, then the requested page, clamping to the chapter's page count. */

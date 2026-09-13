@@ -2,7 +2,7 @@ import { test, expect } from './support/reader-fixture';
 
 test('a 1,001-page book preloads both sides and caps iframe residency', async ({ page, reader }) => {
   await reader.open({ kind: 'large', page: 501 });
-  const expectedPages = Array.from({ length: 65 }, (_, index) => index + 469);
+  const expectedPages = Array.from({ length: 33 }, (_, index) => index + 485);
   await expect.poll(async () => (await reader.snapshot()).loadedPages).toEqual(expect.arrayContaining(expectedPages));
   expect((await reader.snapshot()).cardCount).toBe(1001);
   await reader.freezeTime();
@@ -11,5 +11,5 @@ test('a 1,001-page book preloads both sides and caps iframe residency', async ({
   await reader.ready();
   const result = await reader.snapshot();
   expect(result.current).toBe(950);
-  expect(result.frameCount).toBeLessThanOrEqual(131);
+  expect(result.frameCount).toBeLessThanOrEqual(36);
 });

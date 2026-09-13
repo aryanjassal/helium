@@ -21,4 +21,9 @@ export interface HeliumReaderBridge {
   onRelocated(locator: string, progress: number): void;
   onToggleControls(): void;
   onReaderError(code: string, message: string): void;
+  onSnapshotPageReady?(requestId: number, offset: number): void;
+  onCurlBegin?(direction: string): void;
+  onCurlProgress?(progress: number): void;
+  onCurlRelease?(commit: boolean, velocityX: number): void;
+  onReaderSettled?(): void;
 }

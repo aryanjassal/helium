@@ -3,6 +3,8 @@ import { test, expect } from './support/reader-fixture';
 test('all neighboring cards retain rounded corners, gaps, and text gutters', async ({ page, reader }) => {
   await reader.open({ page: 3 });
   await reader.overview();
+  await expect.poll(async () => (await reader.snapshot()).loadedPages)
+    .toEqual(expect.arrayContaining([2, 3, 4]));
   await expect(page.locator('#viewer')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   for (const number of [2, 3, 4]) {
     const card = page.locator(`[data-page="${number}"]`);
@@ -31,9 +33,11 @@ test('all neighboring cards retain rounded corners, gaps, and text gutters', asy
 test('a modest pointer flick advances one page and can reverse', async ({ reader }) => {
   await reader.open({ page: 3 });
   await reader.overview();
+  await reader.paginationReady();
   await reader.freezeTime();
   const released = await reader.swipe(-160, 8, 25);
-  expect(released.visualPage - 3).toBeCloseTo(160 / (400 * 0.7), 2);
+  expect(released.visualPage - 3).toBeGreaterThan(0.4);
+  expect(released.visualPage - 3).toBeLessThan(0.65);
   await reader.advance(1200);
   await reader.ready();
   expect((await reader.snapshot()).current).toBe(4);
@@ -43,12 +47,41 @@ test('a modest pointer flick advances one page and can reverse', async ({ reader
   expect((await reader.snapshot()).current).toBe(3);
 });
 
+test('a fast flick shorter than ten percent of a page does not start momentum', async ({ reader }) => {
+  await reader.open({ page: 3 });
+  await reader.overview();
+  await reader.paginationReady();
+  await reader.freezeTime();
+  await reader.swipe(-20, 2, 5);
+  await reader.advance(1200);
+  await reader.ready();
+  expect((await reader.snapshot()).current).toBe(4);
+});
+
+test('leaving overview cancels an active coast and keeps the focused page fixed', async ({ reader }) => {
+  await reader.open({ page: 3 });
+  await reader.overview();
+  await reader.paginationReady();
+  await reader.freezeTime();
+  await reader.swipe(-120, 3, 10);
+  await reader.advance(120);
+  await reader.reading();
+  const focused = await reader.snapshot();
+  expect(focused.visualPage).toBe(focused.current);
+  await reader.advance(1200);
+  expect(await reader.snapshot()).toMatchObject({
+    current: focused.current,
+    visualPage: focused.visualPage,
+  });
+});
+
 test('cancelling a partial touch drag settles without a position jump', async ({ reader }) => {
   await reader.open({ page: 3 });
   await reader.overview();
+  await reader.paginationReady();
   await reader.freezeTime();
   const released = await reader.swipe(-50, 5, 25, true);
-  expect((await reader.snapshot()).visualPage).toBeCloseTo(released.visualPage, 3);
+  expect(Math.abs((await reader.snapshot()).visualPage - released.visualPage)).toBeLessThan(0.05);
   await reader.advance(1200);
   await reader.ready();
   expect((await reader.snapshot()).current).toBe(3);

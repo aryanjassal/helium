@@ -38,6 +38,7 @@ function createPointerHandlers(document: Document, input: ReaderInput) {
   let lastX = 0;
   let lastTime = 0;
   let velocityX = 0;
+  let curling = false;
 
   /** Start a gesture and reset its movement and velocity history. */
   const onPointerDown = (event: PointerEvent): void => {
@@ -55,7 +56,9 @@ function createPointerHandlers(document: Document, input: ReaderInput) {
     lastX = point.x;
     lastTime = startedAt;
     velocityX = 0;
+    curling = false;
     moved = false;
+    input.begin?.();
   };
 
   /** Update drag velocity and hand predominantly horizontal movement to the carousel. */
@@ -81,7 +84,13 @@ function createPointerHandlers(document: Document, input: ReaderInput) {
     ) {
       dragging = true;
       event.preventDefault();
-      input.drag(dx);
+      if (input.curlEnabled?.()) {
+        if (!curling) {
+          curling = true;
+          input.curlBegin?.(dx < 0 ? 'forward' : 'backward');
+        }
+        input.curlProgress?.(Math.min(1, Math.abs(dx) / document.documentElement.clientWidth));
+      } else input.drag(dx);
     }
   };
 
@@ -89,12 +98,16 @@ function createPointerHandlers(document: Document, input: ReaderInput) {
   const onPointerCancel = (): void => {
     activePointer = null;
     dragging = false;
+    if (curling) input.curlRelease?.(false, 0);
+    curling = false;
+    input.end?.();
     input.cancel();
   };
 
   const onPointerUp = (event: PointerEvent): void => {
     if (event.pointerId !== activePointer) return;
     activePointer = null;
+    input.end?.();
     const selection = document.getSelection();
     if (selection && !selection.isCollapsed) {
       input.cancel();
@@ -112,7 +125,12 @@ function createPointerHandlers(document: Document, input: ReaderInput) {
           velocityX * 0.7 + ((point.x - lastX) / finalElapsed) * 0.3;
       }
       if (finalElapsed >= RELEASE_VELOCITY_WINDOW_MS) velocityX = 0;
-      input.release(dx, velocityX);
+      if (curling) {
+        const commit = Math.abs(dx) >= document.documentElement.clientWidth * 0.22 ||
+          Math.abs(velocityX) >= 0.5;
+        input.curlRelease?.(commit, velocityX);
+        curling = false;
+      } else input.release(dx, velocityX);
       return;
     }
     if (

@@ -17,23 +17,34 @@ export type RenderedPage = {
 
 export type ReaderAction = 'forward' | 'backward' | 'toggle-controls';
 export type ReaderInput = {
+  begin?: () => void;
+  end?: () => void;
   action: (action: ReaderAction) => void;
   drag: (deltaX: number) => void;
   release: (deltaX: number, velocityX: number) => void;
   cancel: () => void;
+  curlEnabled?: () => boolean;
+  curlBegin?: (direction: TurnDirection) => void;
+  curlProgress?: (progress: number) => void;
+  curlRelease?: (commit: boolean, velocityX: number) => void;
 };
 
 export interface Publication {
-  prepare(size: ViewportSize): Promise<void>;
+  prepare(size: ViewportSize, location?: PublicationLocation): Promise<void>;
   pagePosition(page: RenderedPage): { current: number; total: number };
   pageNumber(location: PublicationLocation): number;
   locationForPage(number: number): PublicationLocation;
   render(frame: HTMLIFrameElement, location: PublicationLocation, size: ViewportSize, input: ReaderInput): Promise<RenderedPage>;
+  observePagination?(listener: () => void): () => void;
+  paginationComplete?(): boolean;
+  startPagination?(size: ViewportSize): void;
 }
 
-const PRELOAD_RADIUS = 32;
-const MAX_RENDERED_PAGES = 128;
+const PRELOAD_RADIUS = 16;
+const MAX_RENDERED_PAGES = PRELOAD_RADIUS * 2 + 1;
 const SEEK_ANIMATION_DURATION_MS = 500;
+const OVERVIEW_COAST_MIN_DISTANCE_RATIO = 0.1;
+let frameLoadSequence = 0;
 
 type TurnDirection = 'forward' | 'backward';
 export type ReaderState = 'opening' | 'ready' | 'dragging' | 'scrubbing' | 'turning' | 'reflowing' | 'destroyed';
@@ -49,6 +60,7 @@ type Slot = {
 // chapter iframes; loaded frames never move in the DOM during navigation.
 export class ReaderViewport {
   private readonly removeInput: () => void;
+  private readonly removePaginationListener: () => void;
   private readonly track: HTMLDivElement;
   private slots: Slot[] = [];
   private state: ReaderState = 'opening';
@@ -64,6 +76,10 @@ export class ReaderViewport {
   private pendingConfigure: (() => void) | null = null;
   private pendingLocation: (() => PublicationLocation) | null = null;
   private heldDirection: TurnDirection | null = null;
+  private pendingPagination = false;
+  private inputActive = false;
+  private curlEnabled = false;
+  private curlDirection: TurnDirection | null = null;
 
   public constructor(
     private readonly viewer: HTMLElement,
@@ -75,21 +91,73 @@ export class ReaderViewport {
     this.viewer.replaceChildren(this.track);
     this.applySize();
     this.removeInput = installReaderInput(viewer.ownerDocument, this.input);
+    this.removePaginationListener = this.publication.observePagination?.(
+      () => this.paginationChanged(),
+    ) ?? (() => {});
   }
 
   public async open(location: PublicationLocation): Promise<RenderedPage> {
     this.setState('opening');
-    await this.publication.prepare(this.size);
+    await this.publication.prepare(this.size, location);
     const page = await this.populate(location);
     if (this.isDestroyed()) throw new Error('Reader closed');
     this.report(page);
     this.setState('ready');
     this.warm();
+    this.publication.startPagination?.(this.size);
     return page;
   }
 
   public async next(): Promise<void> { await this.turn('forward'); }
   public async previous(): Promise<void> { await this.turn('backward'); }
+
+  public setPageAnimation(animation: 'slide' | 'curl'): void {
+    this.curlEnabled = animation === 'curl';
+  }
+
+  /** Temporarily expose an adjacent prepared page for native snapshot capture. */
+  public async showSnapshotPage(offset: number, requestId: number): Promise<void> {
+    if (this.state !== 'ready' || this.inputActive) return;
+    const index = this.currentIndex + Math.max(-1, Math.min(1, Math.round(offset)));
+    if (index < 0 || index >= this.slots.length) {
+      window.HeliumReader?.onSnapshotPageReady?.(requestId, offset);
+      return;
+    }
+    await this.ensure(index);
+    if (this.isDestroyed()) return;
+    this.paint(index);
+    requestAnimationFrame(() => requestAnimationFrame(() =>
+      window.HeliumReader?.onSnapshotPageReady?.(requestId, offset),
+    ));
+  }
+
+  public restoreSnapshotPage(): void {
+    if (!this.isDestroyed()) this.paint(this.currentIndex);
+  }
+
+  /** Commit a curl only after the native overlay has reached its final frame. */
+  public commitCurl(direction: TurnDirection): void {
+    const target = this.currentIndex + (direction === 'forward' ? 1 : -1);
+    if (target < 0 || target >= this.slots.length) return;
+    const page = this.slots[target]?.page;
+    if (!page) return;
+    this.currentIndex = this.targetIndex = target;
+    this.paint(target);
+    this.report(page);
+    this.setState('ready');
+    this.warm();
+  }
+
+  public cancelCurl(): void {
+    this.curlDirection = null;
+    if (this.state === 'dragging') this.setState('ready');
+  }
+
+  /** Leaving overview cancels momentum and fixes the nearest page in place immediately. */
+  public setOverview(visible: boolean): void {
+    this.viewer.classList.toggle('reader-overview', visible);
+    if (!visible) this.focusPage(Math.round(this.visualIndex));
+  }
 
   public setHeldDirection(direction: TurnDirection | null): void {
     if (this.isDestroyed()) return;
@@ -142,6 +210,10 @@ export class ReaderViewport {
       void this.reflow();
       return true;
     }
+    if (this.pendingPagination) {
+      this.pendingPagination = false;
+      this.refreshPagination();
+    }
     if (this.pendingLocation) {
       const location = this.pendingLocation;
       this.pendingLocation = null;
@@ -157,6 +229,7 @@ export class ReaderViewport {
     this.stopMotion();
     this.setState('destroyed');
     this.removeInput();
+    this.removePaginationListener();
     this.track.remove();
     this.slots = [];
   }
@@ -175,13 +248,15 @@ export class ReaderViewport {
       this.pendingConfigure = null;
       configure?.();
       this.applySize();
-      await this.publication.prepare(this.size);
+      const location = { section: current.section, cfi: current.locator };
+      await this.publication.prepare(this.size, location);
       if (this.isDestroyed()) return;
-      const page = await this.populate({ section: current.section, cfi: current.locator });
+      const page = await this.populate(location);
       if (this.isDestroyed()) return;
       this.report(page);
       this.setState('ready');
       this.warm();
+      this.publication.startPagination?.(this.size);
     } catch (error) { this.fail(error); }
   }
 
@@ -208,8 +283,53 @@ export class ReaderViewport {
     this.slots = Array.from({ length: position.total }, (_, index) => index === this.currentIndex ? initial : this.createSlot(index));
     this.track.style.width = `${position.total * this.size.width}px`;
     this.paint(this.currentIndex);
-    await Promise.all(this.neighborhood(this.currentIndex, 1).map(index => this.ensure(index)));
     return page;
+  }
+
+  /** Re-index the existing visible page when exact background counts arrive. */
+  private paginationChanged(): void {
+    if (this.isDestroyed()) return;
+    if (this.state !== 'ready' || this.inputActive) {
+      this.pendingPagination = true;
+      return;
+    }
+    this.refreshPagination();
+  }
+
+  private refreshPagination(): void {
+    const current = this.slots[this.currentIndex];
+    const page = current?.page;
+    if (!current || !page) return;
+    const position = this.publication.pagePosition(page);
+    if (position.current - 1 === this.currentIndex && position.total === this.slots.length) {
+      this.report(page);
+      return;
+    }
+    const rendered = this.slots.filter(
+      (slot): slot is Slot & { page: RenderedPage } => slot.page !== null,
+    );
+    this.generation += 1;
+    for (const slot of this.slots) {
+      if (!slot.page) slot.shell.remove();
+    }
+    this.currentIndex = this.targetIndex = position.current - 1;
+    this.slots = Array.from(
+      { length: position.total },
+      (_, index) => this.createSlot(index),
+    );
+    for (const slot of rendered) {
+      const index = this.publication.pagePosition(slot.page).current - 1;
+      if (index < 0 || index >= this.slots.length) continue;
+      const placeholder = this.slots[index];
+      placeholder.shell.remove();
+      slot.shell.style.left = `${index * this.size.width}px`;
+      slot.shell.dataset.page = String(index + 1);
+      this.slots[index] = slot;
+    }
+    this.track.style.width = `${position.total * this.size.width}px`;
+    this.paint(this.currentIndex);
+    this.report(page);
+    this.warm();
   }
 
   private ensure(index: number): Promise<RenderedPage> {
@@ -285,6 +405,25 @@ export class ReaderViewport {
     await this.navigate(target, 260);
   }
 
+  private focusPage(index: number): void {
+    if (this.isDestroyed() || this.state === 'opening' || this.state === 'reflowing') return;
+    this.stopMotion();
+    const motion = this.motionId;
+    const target = Math.max(0, Math.min(index, this.slots.length - 1));
+    this.targetIndex = target;
+    this.setState('turning');
+    this.paint(target);
+    const loaded = this.ensure(target);
+    this.warm();
+    void loaded.then(page => {
+      if (this.isDestroyed() || motion !== this.motionId) return;
+      this.currentIndex = target;
+      this.report(page);
+      this.setState('ready');
+      this.warm();
+    }).catch(error => { if (motion === this.motionId) this.fail(error); });
+  }
+
   private async navigate(target: number, duration: number, springVelocity?: number): Promise<void> {
     this.stopMotion();
     const motion = this.motionId;
@@ -340,14 +479,40 @@ export class ReaderViewport {
   }
 
   private readonly input: ReaderInput = {
+    begin: () => { this.inputActive = true; },
+    end: () => {
+      this.inputActive = false;
+      queueMicrotask(() => this.drainUpdates());
+    },
     action: action => {
-      if (action === 'forward') void this.next();
+      if ((action === 'forward' || action === 'backward') && this.input.curlEnabled?.()) {
+        this.input.curlBegin?.(action);
+        if (this.curlDirection) this.input.curlRelease?.(true, action === 'forward' ? -1 : 1);
+      } else if (action === 'forward') void this.next();
       else if (action === 'backward') void this.previous();
       else window.HeliumReader?.onToggleControls();
     },
     drag: deltaX => this.drag(deltaX),
     release: (deltaX, velocityX) => this.releaseDrag(deltaX, velocityX),
     cancel: () => { if (this.state === 'dragging') void this.navigate(Math.round(this.visualIndex), 190, this.viewer.classList.contains('reader-overview') ? 0 : undefined); },
+    curlEnabled: () => this.curlEnabled && !this.viewer.classList.contains('reader-overview'),
+    curlBegin: direction => {
+      if (this.state !== 'ready') return;
+      const target = this.currentIndex + (direction === 'forward' ? 1 : -1);
+      if (target < 0 || target >= this.slots.length || !this.slots[target]?.page) return;
+      this.curlDirection = direction;
+      this.setState('dragging');
+      window.HeliumReader?.onCurlBegin?.(direction);
+    },
+    curlProgress: progress => {
+      if (this.curlDirection) window.HeliumReader?.onCurlProgress?.(progress);
+    },
+    curlRelease: (commit, velocityX) => {
+      if (!this.curlDirection) return;
+      window.HeliumReader?.onCurlRelease?.(commit, velocityX);
+      this.curlDirection = null;
+      if (!commit) this.setState('ready');
+    },
   };
 
   private drag(deltaX: number): void {
@@ -367,8 +532,11 @@ export class ReaderViewport {
     if (this.state !== 'dragging') return;
     const velocity = velocityX / this.visualScale();
     const overview = this.viewer.classList.contains('reader-overview');
-    const longFlick = Math.abs(deltaX / this.visualScale()) > this.size.width * 0.85 && Math.abs(velocityX) > 0.5;
-    if (overview && (Math.abs(velocityX) > 1.2 || longFlick)) {
+    const distance = Math.abs(deltaX / this.visualScale());
+    const fastFlick = distance >= this.size.width * OVERVIEW_COAST_MIN_DISTANCE_RATIO &&
+      Math.abs(velocityX) > 1.2;
+    const longFlick = distance > this.size.width * 0.85 && Math.abs(velocityX) > 0.5;
+    if (overview && (fastFlick || longFlick)) {
       void this.coast(-velocity / this.size.width * 1000);
       return;
     }
@@ -449,7 +617,10 @@ export class ReaderViewport {
   private setState(state: ReaderState): void {
     this.state = state;
     this.viewer.dataset.readerState = state;
-    if (state === 'ready' && !this.drainUpdates()) this.continueHeldTurn();
+    if (state === 'ready' && !this.drainUpdates()) {
+      window.HeliumReader?.onReaderSettled?.();
+      this.continueHeldTurn();
+    }
   }
 
   private fail(error: unknown): void {
@@ -475,14 +646,37 @@ export function loadFrame(
   html: string,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    frame.addEventListener('load', () => resolve(), { once: true });
-    frame.addEventListener(
-      'error',
-      () => reject(new Error('EPUB iframe failed to load')),
-      { once: true },
-    );
-    frame.srcdoc = html;
+    const marker = String(++frameLoadSequence);
+    const cleanup = (): void => {
+      frame.removeEventListener('load', loaded);
+      frame.removeEventListener('error', failed);
+    };
+    const loaded = (): void => {
+      // A newly attached iframe may finish its initial navigation after this
+      // listener is installed. Only this marked srcdoc may complete the render.
+      const element = frame.contentDocument?.querySelector<HTMLMetaElement>(
+        `meta[data-helium-frame-load="${marker}"]`,
+      );
+      if (!element) return;
+      element.remove();
+      cleanup();
+      resolve();
+    };
+    const failed = (): void => {
+      cleanup();
+      reject(new Error('EPUB iframe failed to load'));
+    };
+    frame.addEventListener('load', loaded);
+    frame.addEventListener('error', failed);
+    frame.srcdoc = markFrameSource(html, marker);
   });
+}
+
+function markFrameSource(html: string, marker: string): string {
+  const element = `<meta data-helium-frame-load="${marker}">`;
+  return /<head(?:\s[^>]*)?>/iu.test(html)
+    ? html.replace(/<head(?:\s[^>]*)?>/iu, match => match + element)
+    : element + html;
 }
 
 /** Create a sized page iframe with publisher scripts disabled. */

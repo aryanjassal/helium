@@ -39,6 +39,7 @@ test('slider updates position before release and settles with spring overshoot',
 test('fast pointer flicks coast, slow down, and snap to a later page', async ({ reader }) => {
   await reader.open({ page: 3 });
   await reader.overview();
+  await reader.paginationReady();
   await expect.poll(async () => (await reader.snapshot()).loadedPages).toEqual(expect.arrayContaining([2, 3, 4, 5, 6]));
   await reader.freezeTime();
   await reader.swipe(-120, 3, 10);
@@ -60,6 +61,7 @@ test('fast pointer flicks coast, slow down, and snap to a later page', async ({ 
 test('scrubbing interrupts momentum without an old animation resuming', async ({ page, reader }) => {
   await reader.open({ page: 3 });
   await reader.overview();
+  await reader.paginationReady();
   await expect.poll(async () => (await reader.snapshot()).loadedPages).toEqual(expect.arrayContaining([2, 3, 4, 5, 6, 7, 8]));
   await reader.freezeTime();
   await reader.swipe(-120, 3, 10);

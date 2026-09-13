@@ -7,7 +7,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.elementite.helium.model.ReadingSettings
 import com.elementite.helium.model.ReadingTheme
+import com.elementite.helium.model.PageAnimation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,10 +75,9 @@ internal fun ReaderSettingsSheet(
                 } else {
                     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Page flip animation", modifier = Modifier.weight(1f))
-                                Icon(Icons.Default.Lock, "Locked to Slide", modifier = Modifier.size(18.dp))
-                                Text("Slide", modifier = Modifier.padding(start = 8.dp))
+                            Text("Page flip animation", style = MaterialTheme.typography.titleSmall)
+                            Choices(PageAnimation.entries.map { it.name to it.label }, settings.pageAnimation.name) {
+                                onChange(settings.copy(pageAnimation = PageAnimation.valueOf(it)))
                             }
                             // A schematic of the supported horizontal transition.
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -93,7 +92,12 @@ internal fun ReaderSettingsSheet(
                                     }
                                 }
                             }
-                            Text("Pages slide horizontally. More animations will be added later.", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                if (settings.pageAnimation == PageAnimation.Curl)
+                                    "Pages bend and turn with an interactive Google Books style curl."
+                                else "Pages slide horizontally.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
                 }

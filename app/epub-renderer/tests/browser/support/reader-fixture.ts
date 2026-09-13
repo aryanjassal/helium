@@ -10,6 +10,9 @@ function driver(page: Page) {
       await this.ready();
     },
     async ready() { await expect(page.locator('#viewer')).toHaveAttribute('data-reader-state', 'ready'); },
+    async paginationReady() {
+      await expect.poll(async () => (await this.snapshot()).paginationComplete).toBe(true);
+    },
     snapshot() { return page.evaluate(() => window.readerTest.snapshot()); },
     async seek(target: number) {
       await page.evaluate(target => window.readerTest.seek(target), target);
@@ -18,6 +21,10 @@ function driver(page: Page) {
     async overview() {
       await page.evaluate(() => window.readerTest.overview());
       await expect.poll(() => page.locator('#viewer').evaluate(element => new DOMMatrix(getComputedStyle(element).transform).a)).toBeCloseTo(0.7, 3);
+    },
+    async reading() {
+      await page.evaluate(() => window.readerTest.reading());
+      await this.ready();
     },
     async freezeTime() {
       const now = new Date('2026-01-01T00:00:00Z');

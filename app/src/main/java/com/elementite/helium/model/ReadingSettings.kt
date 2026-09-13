@@ -9,13 +9,19 @@ enum class ReadingTheme(val label: String, val background: String, val foregroun
     Black("Black", "#000000", "#DADADA")
 }
 
+enum class PageAnimation(val label: String) {
+    Slide("Slide"),
+    Curl("Page curl")
+}
+
 data class ReadingSettings(
     val fontFamily: String = "serif",
     val fontSize: Float = 18f,
     val lineHeight: Float = 1.6f,
     val alignment: String = "left",
     val theme: ReadingTheme = ReadingTheme.Dark,
-    val brightness: Float? = null
+    val brightness: Float? = null,
+    val pageAnimation: PageAnimation = PageAnimation.Slide
 ) {
     fun rendererJson(): String = JSONObject().apply {
         put("fontFamily", fontFamily)
@@ -26,4 +32,3 @@ data class ReadingSettings(
         put("foreground", theme.foreground)
     }.toString()
 }
-

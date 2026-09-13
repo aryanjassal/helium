@@ -171,3 +171,7 @@ val MIGRATION_4_5 = Migration(4, 5) { database ->
         """.trimIndent()
     )
 }
+
+val MIGRATION_5_6 = Migration(5, 6) { database ->
+    database.execSQL("ALTER TABLE user_preferences ADD COLUMN pageAnimation TEXT NOT NULL DEFAULT 'Slide'")
+}

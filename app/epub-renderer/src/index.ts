@@ -17,6 +17,11 @@ import {
   setReadingStyle,
   seekPage,
   scrubPage,
+  setPageAnimation,
+  showSnapshotPage,
+  restoreSnapshotPage,
+  commitCurl,
+  cancelCurl,
 } from './reader';
 
 declare global {
@@ -39,6 +44,11 @@ declare global {
       setReadingStyle: typeof setReadingStyle;
       seekPage: typeof seekPage;
       scrubPage: typeof scrubPage;
+      setPageAnimation: typeof setPageAnimation;
+      showSnapshotPage: typeof showSnapshotPage;
+      restoreSnapshotPage: typeof restoreSnapshotPage;
+      commitCurl: typeof commitCurl;
+      cancelCurl: typeof cancelCurl;
     };
   }
 }
@@ -58,6 +68,11 @@ window.HeliumEpub = {
   setReadingStyle,
   seekPage,
   scrubPage,
+  setPageAnimation,
+  showSnapshotPage,
+  restoreSnapshotPage,
+  commitCurl,
+  cancelCurl,
   closeBook,
 };
 

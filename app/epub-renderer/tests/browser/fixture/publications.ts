@@ -13,11 +13,19 @@ export const defaultStyle: ReadingStyle = {
 export type PublisherAlignment = 'none' | 'body-right' | 'body-left-important' | 'html-center';
 
 /** Supply already-loaded chapter markup; EPUB archive parsing is outside these layout tests. */
-export function prosePublication(style: ReadingStyle, alignment?: PublisherAlignment): EpubPublication {
+export function prosePublication(
+  style: ReadingStyle,
+  alignment?: PublisherAlignment,
+  cacheKey?: string,
+  backgroundGate?: Promise<void>,
+): EpubPublication {
   const markup = alignment === undefined ? [140, 90, 110].map(paragraphs) : [alignmentChapter(alignment)];
   const chapters = markup.map((html, index) => ({
     cfiBase: `/6/${(index + 1) * 2}`,
-    render: async () => html,
+    render: async () => {
+      if (index > 0) await backgroundGate;
+      return html;
+    },
   }));
   // This fixture implements the small loaded-book contract consumed by EpubPublication.
   const book = {
@@ -25,7 +33,13 @@ export function prosePublication(style: ReadingStyle, alignment?: PublisherAlign
     load() {},
     locations: { percentageFromCfi: () => 0.5 },
   } as unknown as Book;
-  const publication = new EpubPublication(book, style.background, style.foreground, '#bb99ff');
+  const publication = new EpubPublication(
+    book,
+    style.background,
+    style.foreground,
+    '#bb99ff',
+    cacheKey,
+  );
   publication.setStyle(style);
   return publication;
 }
