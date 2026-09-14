@@ -21,9 +21,13 @@ export interface HeliumReaderBridge {
   onRelocated(locator: string, progress: number): void;
   onToggleControls(): void;
   onReaderError(code: string, message: string): void;
-  onSnapshotPageReady?(requestId: number, offset: number): void;
   onCurlBegin?(direction: string): void;
   onCurlProgress?(progress: number): void;
   onCurlRelease?(commit: boolean, velocityX: number): void;
   onReaderSettled?(): void;
+  onStagingPageReady?(requestId: number, generation: number, pageNumber: number): void;
+  onStagingPageError?(requestId: number, generation: number, message: string): void;
+  onBitmapPageReady?(requestId: number, generation: number, pageJson: string): void;
+  onBitmapPageError?(requestId: number, generation: number, message: string): void;
+  onBitmapPaginationComplete?(): void;
 }

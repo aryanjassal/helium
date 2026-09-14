@@ -31,17 +31,28 @@ internal fun ReaderControls(
 ) {
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize()) {
-            Surface(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-                Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Row(
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(8.dp), verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = {}) { Icon(Icons.Default.Search, "Search book") }
-                    IconButton(onClick = onSettings, modifier = Modifier.semantics { contentDescription = "Visual settings" }) {
+                    IconButton(
+                        onClick = onSettings,
+                        modifier = Modifier.semantics { contentDescription = "Visual settings" }) {
                         Text("Aa", style = MaterialTheme.typography.headlineSmall)
                     }
                 }
             }
-            Surface(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface
+            ) {
                 var seeking by remember(totalPages) { mutableStateOf<Float?>(null) }
                 var pendingPage by remember(totalPages) { mutableStateOf<Int?>(null) }
                 val interactions = remember { MutableInteractionSource() }
@@ -75,7 +86,9 @@ internal fun ReaderControls(
                         interactionSource = interactions,
                         onValueChange = {
                             seeking = it
-                            if (dragging) { scrubbed = true; onScrub(it, false) }
+                            if (dragging) {
+                                scrubbed = true; onScrub(it, false)
+                            }
                         },
                         onValueChangeFinished = ::finishSeek,
                         modifier = Modifier.weight(1f).semantics { contentDescription = "Book page" }

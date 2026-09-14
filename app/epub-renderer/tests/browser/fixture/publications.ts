@@ -11,6 +11,7 @@ export const defaultStyle: ReadingStyle = {
 };
 
 export type PublisherAlignment = 'none' | 'body-right' | 'body-left-important' | 'html-center';
+export type ResourceFixture = 'large-image' | 'delayed-font';
 
 /** Supply already-loaded chapter markup; EPUB archive parsing is outside these layout tests. */
 export function prosePublication(
@@ -18,8 +19,11 @@ export function prosePublication(
   alignment?: PublisherAlignment,
   cacheKey?: string,
   backgroundGate?: Promise<void>,
+  resourceFixture?: ResourceFixture,
 ): EpubPublication {
-  const markup = alignment === undefined ? [140, 90, 110].map(paragraphs) : [alignmentChapter(alignment)];
+  const markup = resourceFixture
+    ? [resourceChapter(resourceFixture)]
+    : alignment === undefined ? [140, 90, 110].map(paragraphs) : [alignmentChapter(alignment)];
   const chapters = markup.map((html, index) => ({
     cfiBase: `/6/${(index + 1) * 2}`,
     render: async () => {
@@ -42,6 +46,27 @@ export function prosePublication(
   );
   publication.setStyle(style);
   return publication;
+}
+
+function resourceChapter(resource: ResourceFixture): string {
+  const chapter = document.implementation.createHTMLDocument('Resource readiness fixture');
+  if (resource === 'large-image') {
+    const image = chapter.createElement('img');
+    image.src = '/delayed-large-image.png';
+    image.alt = 'Delayed large illustration';
+    chapter.body.append(image);
+  } else {
+    const style = chapter.createElement('style');
+    style.textContent = '@font-face { font-family: delayed; src: url("/delayed-font.woff2"); } ' +
+      'body { font-family: delayed !important; }';
+    chapter.head.append(style);
+  }
+  chapter.body.append(...Array.from({ length: 20 }, (_, index) => {
+    const paragraph = chapter.createElement('p');
+    paragraph.textContent = `Resource paragraph ${index + 1}. Layout must wait until its assets settle.`;
+    return paragraph;
+  }));
+  return chapter.documentElement.outerHTML;
 }
 
 function paragraphs(count: number): string {

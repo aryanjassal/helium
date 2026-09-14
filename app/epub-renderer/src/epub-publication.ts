@@ -277,15 +277,24 @@ export class EpubPublication implements Publication {
 }
 
 function paginationLayoutKey(size: ViewportSize, style: ReadingStyle | null): string {
-  return JSON.stringify([
-    size.width,
-    size.height,
-    style?.fontFamily,
-    style?.fontSize,
-    style?.lineHeight,
-    style?.alignment,
-  ]);
+  // This is intentionally explicit: adding any dimension-affecting input requires
+  // adding it here and bumping the schema. The value maps to the complete per-spine
+  // page-count chart persisted by reader-cache.
+  return JSON.stringify({
+    schema: PAGINATION_LAYOUT_SCHEMA,
+    viewportWidth: size.width,
+    viewportHeight: size.height,
+    devicePixelRatio: window.devicePixelRatio,
+    fontFamily: style?.fontFamily ?? null,
+    fontSize: style?.fontSize ?? null,
+    lineHeight: style?.lineHeight ?? null,
+    alignment: style?.alignment ?? null,
+    columnGap: 0,
+    writingMode: 'horizontal-tb',
+  });
 }
+
+const PAGINATION_LAYOUT_SCHEMA = 2;
 
 function sectionsByDistance(count: number, center: number): number[] {
   return Array.from({ length: count }, (_, section) => section)

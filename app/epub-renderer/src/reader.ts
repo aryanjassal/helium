@@ -48,6 +48,7 @@ export async function openBook(
   style?: ReadingStyle,
   cacheKey?: string,
   initialProgress = 0,
+  backgroundPagination = true,
 ): Promise<void> {
   closeBook();
   const generation = openGeneration;
@@ -85,12 +86,18 @@ export async function openBook(
     );
     if (style) publication.setStyle(style);
     activePublication = publication;
-    readerViewport = new ReaderViewport(requireViewer(), size, publication);
+    readerViewport = new ReaderViewport(
+      requireViewer(),
+      size,
+      publication,
+      backgroundPagination,
+    );
     await readerViewport.open(parseLocator(locator));
 
     if (generation === openGeneration) {
       window.HeliumReader?.onBookReady();
-      if (!locationsReady) scheduleLocationGeneration(book, cacheKey, generation);
+      if (backgroundPagination && !locationsReady)
+        scheduleLocationGeneration(book, cacheKey, generation);
     }
   } catch (error) {
     if (generation !== openGeneration) return;
@@ -216,20 +223,135 @@ export function setPageAnimation(animation: 'slide' | 'curl'): void {
   readerViewport?.setPageAnimation(animation);
 }
 
-export function showSnapshotPage(offset: number, requestId: number): void {
-  void readerViewport?.showSnapshotPage(offset, requestId);
-}
-
-export function restoreSnapshotPage(): void {
-  readerViewport?.restoreSnapshotPage();
-}
-
 export function commitCurl(direction: 'forward' | 'backward'): void {
   readerViewport?.commitCurl(direction);
 }
 
 export function cancelCurl(): void {
   readerViewport?.cancelCurl();
+}
+
+/** Prepare a stationary staging WebView and correlate its native capture request. */
+export async function prepareStagingPage(
+  pageNumber: number,
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareSnapshotPage(pageNumber);
+    if (!page) throw new Error('Staging reader is not ready');
+    const preparedPage = activePublication?.pagePosition(page).current ?? pageNumber;
+    window.HeliumReader?.onStagingPageReady?.(
+      requestId,
+      generation,
+      preparedPage,
+    );
+  } catch (error) {
+    window.HeliumReader?.onStagingPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+/** Prepare one viewport-local page and return its immutable publication identity. */
+export async function prepareBitmapPage(
+  pageNumber: number,
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareSnapshotPage(pageNumber);
+    if (!page || !activePublication) throw new Error('Bitmap worker is not ready');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+export async function prepareCurrentBitmapPage(
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareCurrentBitmapPage();
+    if (!page || !activePublication) throw new Error('Bitmap worker is not ready');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+export async function prepareAdjacentBitmapPage(
+  anchorLocator: string,
+  direction: 'forward' | 'backward',
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareAdjacentBitmapPage(
+      parseLocator(anchorLocator),
+      direction,
+    );
+    if (!page || !activePublication) throw new Error('Adjacent bitmap page is unavailable');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+export async function prepareBitmapLocation(
+  locator: string,
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareBitmapLocation(parseLocator(locator));
+    if (!page || !activePublication) throw new Error('Bitmap location is unavailable');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+function publishBitmapPage(
+  page: import('./reader-viewport').RenderedPage,
+  requestId: number,
+  generation: number,
+): void {
+  if (!activePublication) throw new Error('Bitmap publication is not ready');
+  const position = activePublication.pagePosition(page);
+  window.HeliumReader?.onBitmapPageReady?.(
+    requestId,
+    generation,
+    JSON.stringify({
+      pageNumber: position.current,
+      totalPages: position.total,
+      locator: page.locator,
+      progress: page.progress,
+      left: 0,
+      top: 0,
+      width: Math.max(1, Math.round(window.innerWidth)),
+      height: Math.max(1, Math.round(window.innerHeight)),
+    }),
+  );
 }
 
 /**

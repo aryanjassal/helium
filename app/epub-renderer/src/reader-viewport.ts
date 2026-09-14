@@ -35,6 +35,7 @@ export interface Publication {
   pageNumber(location: PublicationLocation): number;
   locationForPage(number: number): PublicationLocation;
   render(frame: HTMLIFrameElement, location: PublicationLocation, size: ViewportSize, input: ReaderInput): Promise<RenderedPage>;
+  adjacent?(page: RenderedPage, direction: TurnDirection): PublicationLocation | null;
   observePagination?(listener: () => void): () => void;
   paginationComplete?(): boolean;
   startPagination?(size: ViewportSize): void;
@@ -80,11 +81,13 @@ export class ReaderViewport {
   private inputActive = false;
   private curlEnabled = false;
   private curlDirection: TurnDirection | null = null;
+  private bitmapSlot: Slot | null = null;
 
   public constructor(
     private readonly viewer: HTMLElement,
     private size: ViewportSize,
     private readonly publication: Publication,
+    private readonly backgroundPagination = true,
   ) {
     this.track = document.createElement('div');
     this.track.id = 'helium-page-track';
@@ -104,7 +107,10 @@ export class ReaderViewport {
     this.report(page);
     this.setState('ready');
     this.warm();
-    this.publication.startPagination?.(this.size);
+    if (this.backgroundPagination) {
+      this.publication.startPagination?.(this.size);
+      this.reportPaginationComplete();
+    }
     return page;
   }
 
@@ -115,24 +121,63 @@ export class ReaderViewport {
     this.curlEnabled = animation === 'curl';
   }
 
-  /** Temporarily expose an adjacent prepared page for native snapshot capture. */
-  public async showSnapshotPage(offset: number, requestId: number): Promise<void> {
-    if (this.state !== 'ready' || this.inputActive) return;
-    const index = this.currentIndex + Math.max(-1, Math.min(1, Math.round(offset)));
-    if (index < 0 || index >= this.slots.length) {
-      window.HeliumReader?.onSnapshotPageReady?.(requestId, offset);
-      return;
-    }
-    await this.ensure(index);
-    if (this.isDestroyed()) return;
-    this.paint(index);
-    requestAnimationFrame(() => requestAnimationFrame(() =>
-      window.HeliumReader?.onSnapshotPageReady?.(requestId, offset),
-    ));
+  /**
+   * Position a non-interactive staging viewport on an absolute, one-based page.
+   * Unlike normal navigation this does not animate or publish a relocation.
+   */
+  public async prepareSnapshotPage(number: number): Promise<RenderedPage | null> {
+    if (this.state !== 'ready' || this.inputActive || !Number.isFinite(number)) return null;
+    const target = Math.max(1, Math.min(Math.round(number), this.slots.length));
+    this.stopMotion();
+    const motion = this.motionId;
+    // Absolute bitmap requests must not reuse the mutable carousel slot at the
+    // same ordinal. Pagination reconciliation can reindex those slots while an
+    // old page object is still attached. Resolve the ordinal to a publication
+    // location and render it through the identity-keyed bitmap slot instead.
+    const page = await this.prepareBitmapLocation(this.publication.locationForPage(target));
+    if (this.isDestroyed() || motion !== this.motionId) return null;
+    return page;
   }
 
-  public restoreSnapshotPage(): void {
-    if (!this.isDestroyed()) this.paint(this.currentIndex);
+  /** Return the settled current page after its viewport-local pixels are painted. */
+  public async prepareCurrentBitmapPage(): Promise<RenderedPage | null> {
+    if (this.state !== 'ready' || this.inputActive) return null;
+    const page = this.slots[this.currentIndex]?.page;
+    if (!page) return null;
+    await nextPaint();
+    return page;
+  }
+
+  /** Resolve an adjacent page from this worker's settled stable page identity. */
+  public async prepareAdjacentBitmapPage(
+    anchor: PublicationLocation,
+    direction: TurnDirection,
+  ): Promise<RenderedPage | null> {
+    if (this.state !== 'ready' || this.inputActive) return null;
+    const current = await this.prepareBitmapLocation(anchor);
+    const location = this.publication.adjacent?.(current, direction);
+    if (!location) return null;
+    return this.prepareBitmapLocation(location);
+  }
+
+  /** Render an exact stable location without translating through global page indices. */
+  public async prepareBitmapLocation(
+    location: PublicationLocation,
+  ): Promise<RenderedPage> {
+    const cached = this.bitmapSlot?.page;
+    if (cached && location.cfi && cached.locator === location.cfi) return cached;
+    this.bitmapSlot?.shell.remove();
+    const slot = this.createSlot(0);
+    this.bitmapSlot = slot;
+    const page = await this.loadSlot(slot, location);
+    if (this.isDestroyed() || this.bitmapSlot !== slot) throw new Error('Stale bitmap location');
+    this.slots.forEach(item => { item.shell.style.visibility = 'hidden'; });
+    slot.shell.style.left = '0px';
+    slot.shell.style.visibility = 'visible';
+    this.track.style.width = `${this.size.width}px`;
+    this.track.style.transform = 'none';
+    await nextPaint();
+    return page;
   }
 
   /** Commit a curl only after the native overlay has reached its final frame. */
@@ -230,6 +275,8 @@ export class ReaderViewport {
     this.setState('destroyed');
     this.removeInput();
     this.removePaginationListener();
+    this.bitmapSlot?.shell.remove();
+    this.bitmapSlot = null;
     this.track.remove();
     this.slots = [];
   }
@@ -256,7 +303,10 @@ export class ReaderViewport {
       this.report(page);
       this.setState('ready');
       this.warm();
-      this.publication.startPagination?.(this.size);
+      if (this.backgroundPagination) {
+        this.publication.startPagination?.(this.size);
+        this.reportPaginationComplete();
+      }
     } catch (error) { this.fail(error); }
   }
 
@@ -294,6 +344,13 @@ export class ReaderViewport {
       return;
     }
     this.refreshPagination();
+    this.reportPaginationComplete();
+  }
+
+  private reportPaginationComplete(): void {
+    if (this.publication.paginationComplete?.()) {
+      window.HeliumReader?.onBitmapPaginationComplete?.();
+    }
   }
 
   private refreshPagination(): void {
@@ -374,7 +431,14 @@ export class ReaderViewport {
   private warm(): void {
     if (this.isDestroyed() || this.state === 'opening' || this.state === 'reflowing') return;
     const visible = Math.round(this.visualIndex);
-    const wanted = [...new Set([...this.neighborhood(this.targetIndex, 1), ...this.neighborhood(visible, 3), ...this.neighborhood(this.targetIndex, this.state === 'ready' ? PRELOAD_RADIUS : 3)])];
+    const preloadRadius = this.backgroundPagination && this.state === 'ready'
+      ? PRELOAD_RADIUS
+      : 1;
+    const wanted = [...new Set([
+      ...this.neighborhood(this.targetIndex, 1),
+      ...this.neighborhood(visible, this.backgroundPagination ? 3 : 1),
+      ...this.neighborhood(this.targetIndex, preloadRadius),
+    ])];
     let loading = this.slots.filter(slot => slot.loading).length;
     for (const index of wanted) {
       const slot = this.slots[index];
@@ -387,7 +451,7 @@ export class ReaderViewport {
     const cached = this.slots.map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.frame);
     const distance = (index: number): number => Math.min(Math.abs(index - visible), Math.abs(index - this.targetIndex));
     cached.sort((a, b) => distance(b.index) - distance(a.index));
-    let excess = cached.length - MAX_RENDERED_PAGES;
+    let excess = cached.length - (this.backgroundPagination ? MAX_RENDERED_PAGES : 3);
     for (const { slot, index } of cached) {
       if (excess <= 0) break;
       if (slot.loading || distance(index) <= 3) continue;
@@ -694,4 +758,9 @@ function createFrame(size: ViewportSize): HTMLIFrameElement {
 function sizeFrame(frame: HTMLIFrameElement, size: ViewportSize): void {
   frame.width = String(size.width);
   frame.height = String(size.height);
+}
+
+/** Resolve after two frames so iframe visibility and its translated column are painted. */
+function nextPaint(): Promise<void> {
+  return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }

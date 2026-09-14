@@ -1,5 +1,5 @@
 import type { ReadingStyle } from '../../../src/epub-publication';
-import type { PublisherAlignment } from './publications';
+import type { PublisherAlignment, ResourceFixture } from './publications';
 import type { ViewportSize } from '../../../src/reader-viewport';
 
 import { ReaderViewport } from '../../../src/reader-viewport';
@@ -13,6 +13,7 @@ export type OpenOptions = {
   publisherAlignment?: PublisherAlignment;
   cacheKey?: string;
   blockBackgroundPagination?: boolean;
+  resourceFixture?: ResourceFixture;
 };
 
 const viewer = document.querySelector<HTMLDivElement>('#viewer')!;
@@ -41,7 +42,9 @@ const readerTest = {
     } else releaseBackgroundPagination = null;
     publication = options.kind === 'large'
       ? new LargePublication()
-      : prosePublication(style, options.publisherAlignment, options.cacheKey, backgroundGate);
+      : prosePublication(
+        style, options.publisherAlignment, options.cacheKey, backgroundGate, options.resourceFixture,
+      );
     viewport = new ReaderViewport(viewer, size, publication);
     await viewport.open({ section: 0, page: (options.page ?? 1) - 1 });
   },

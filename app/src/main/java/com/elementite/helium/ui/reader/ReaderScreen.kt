@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import com.elementite.helium.data.reader.EpubReaderEngine
+import com.elementite.helium.data.reader.BitmapReaderEngine
+import com.elementite.helium.data.reader.ReaderEngine
+import com.elementite.helium.data.reader.ReaderEngineListener
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.net.toUri
@@ -81,7 +84,8 @@ fun ReaderScreen(
     val backgroundColor = initialTheme.background
     val foregroundColor = initialTheme.foreground
     val accentColor = MaterialTheme.colorScheme.primary.toCssHex()
-    var rendererReady by remember(book.id, backgroundColor, foregroundColor, accentColor) {
+    val overviewBackgroundColor = MaterialTheme.colorScheme.background.toArgb()
+    var rendererReady by remember(book.id, backgroundColor, foregroundColor, accentColor, overviewBackgroundColor) {
         mutableStateOf(false)
     }
     var controlsVisible by remember(book.id) { mutableStateOf(false) }
@@ -111,33 +115,39 @@ fun ReaderScreen(
         else controller.hide(WindowInsetsCompat.Type.systemBars())
     }
     val engine = remember(book.id, backgroundColor, foregroundColor, accentColor) {
-        EpubReaderEngine(
-            context = context,
-            sourceUri = book.sourceUri.toUri(),
-            contentHash = book.contentHash,
-            locator = book.locator,
-            initialProgress = book.progress,
-            backgroundColor = backgroundColor,
-            foregroundColor = foregroundColor,
-            accentColor = accentColor,
-            initialStyle = settings.rendererJson(),
-            listener = object : EpubReaderEngine.Listener {
-                override fun onPagination(current: Int, total: Int) {
-                    currentPage = current
-                    totalPages = total
-                }
-                override fun onReady() {
-                    rendererReady = true
-                    onReady()
-                }
-                override fun onRelocated(locator: String, progress: Double) =
-                    onRelocated(locator, progress)
-                override fun onToggleControls() {
-                    controlsVisible = !controlsVisible
-                }
-                override fun onError(message: String) = onError(message)
+        val listener = object : ReaderEngineListener {
+            override fun onPagination(current: Int, total: Int) {
+                currentPage = current
+                totalPages = total
             }
-        )
+            override fun onReady() {
+                rendererReady = true
+                onReady()
+            }
+            override fun onRelocated(locator: String, progress: Double) =
+                onRelocated(locator, progress)
+            override fun onToggleControls() {
+                controlsVisible = !controlsVisible
+            }
+            override fun onError(message: String) = onError(message)
+        }
+        val create: (ReaderEngineListener) -> ReaderEngine = { engineListener ->
+            val common = ReaderEngineArguments(
+                context = context,
+                sourceUri = book.sourceUri,
+                contentHash = book.contentHash,
+                locator = book.locator,
+                initialProgress = book.progress,
+                backgroundColor = backgroundColor,
+                foregroundColor = foregroundColor,
+                accentColor = accentColor,
+                overviewBackgroundColor = overviewBackgroundColor,
+                initialStyle = settings.rendererJson()
+            )
+            if (USE_BITMAP_READER) common.createBitmap(engineListener)
+            else common.createLegacy(engineListener)
+        }
+        create(listener)
     }
     DisposableEffect(engine) {
         onVolumeHandlerChange(engine::setVolumeDirection)
@@ -249,6 +259,31 @@ fun ReaderScreen(
 }
 
 private fun Color.toCssHex(): String = String.format("#%06X", toArgb() and 0xFFFFFF)
+
+private const val USE_BITMAP_READER = true
+
+private data class ReaderEngineArguments(
+    val context: Context,
+    val sourceUri: String,
+    val contentHash: String,
+    val locator: String?,
+    val initialProgress: Double,
+    val backgroundColor: String,
+    val foregroundColor: String,
+    val accentColor: String,
+    val overviewBackgroundColor: Int,
+    val initialStyle: String
+) {
+    fun createBitmap(listener: ReaderEngineListener): ReaderEngine = BitmapReaderEngine(
+        context, sourceUri.toUri(), contentHash, locator, initialProgress, backgroundColor,
+        foregroundColor, accentColor, overviewBackgroundColor, initialStyle, listener
+    )
+
+    fun createLegacy(listener: ReaderEngineListener): ReaderEngine = EpubReaderEngine(
+        context, sourceUri.toUri(), contentHash, locator, initialProgress, backgroundColor,
+        foregroundColor, accentColor, initialStyle, listener
+    )
+}
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

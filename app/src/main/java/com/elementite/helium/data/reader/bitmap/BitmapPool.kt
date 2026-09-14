@@ -1,0 +1,46 @@
+package com.elementite.helium.data.reader.bitmap
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import java.util.ArrayDeque
+
+class BitmapPool(private val maxRetained: Int = 2) {
+    class Buffer internal constructor(
+        val bitmap: Bitmap,
+        val canvas: Canvas,
+        val reused: Boolean,
+    )
+
+    private val available = ArrayDeque<Buffer>()
+
+    fun acquire(width: Int, height: Int): Buffer {
+        val reusable = available.firstOrNull {
+            !it.bitmap.isRecycled && it.bitmap.width == width && it.bitmap.height == height
+        }
+        if (reusable != null) {
+            available.remove(reusable)
+            return Buffer(reusable.bitmap, reusable.canvas, reused = true)
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).let {
+            Buffer(it, Canvas(it), reused = false)
+        }
+    }
+
+    fun release(bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
+        if (available.size >= maxRetained) bitmap.recycle()
+        else available.addLast(Buffer(bitmap, Canvas(bitmap), reused = false))
+    }
+
+    fun clear() {
+        available.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+        available.clear()
+    }
+
+    val retainedCount: Int get() = available.size
+
+    val retainedBytes: Long
+        get() = available.sumOf { buffer ->
+            if (buffer.bitmap.isRecycled) 0L else buffer.bitmap.allocationByteCount.toLong()
+        }
+}

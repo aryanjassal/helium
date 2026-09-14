@@ -18,10 +18,13 @@ import {
   seekPage,
   scrubPage,
   setPageAnimation,
-  showSnapshotPage,
-  restoreSnapshotPage,
   commitCurl,
   cancelCurl,
+  prepareStagingPage,
+  prepareBitmapPage,
+  prepareCurrentBitmapPage,
+  prepareAdjacentBitmapPage,
+  prepareBitmapLocation,
 } from './reader';
 
 declare global {
@@ -45,10 +48,13 @@ declare global {
       seekPage: typeof seekPage;
       scrubPage: typeof scrubPage;
       setPageAnimation: typeof setPageAnimation;
-      showSnapshotPage: typeof showSnapshotPage;
-      restoreSnapshotPage: typeof restoreSnapshotPage;
       commitCurl: typeof commitCurl;
       cancelCurl: typeof cancelCurl;
+      prepareStagingPage: typeof prepareStagingPage;
+      prepareBitmapPage: typeof prepareBitmapPage;
+      prepareCurrentBitmapPage: typeof prepareCurrentBitmapPage;
+      prepareAdjacentBitmapPage: typeof prepareAdjacentBitmapPage;
+      prepareBitmapLocation: typeof prepareBitmapLocation;
     };
   }
 }
@@ -69,10 +75,13 @@ window.HeliumEpub = {
   seekPage,
   scrubPage,
   setPageAnimation,
-  showSnapshotPage,
-  restoreSnapshotPage,
   commitCurl,
   cancelCurl,
+  prepareStagingPage,
+  prepareBitmapPage,
+  prepareCurrentBitmapPage,
+  prepareAdjacentBitmapPage,
+  prepareBitmapLocation,
   closeBook,
 };
 

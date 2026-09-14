@@ -27,7 +27,11 @@ export function savePageCounts(
   layoutKey: string,
   counts: Array<number | null>,
 ): void {
-  if (bookKey) write(cacheKey('pages', bookKey, layoutKey), { counts });
+  if (!bookKey) return;
+  const key = cacheKey('pages', bookKey, layoutKey);
+  const existing = read<PaginationRecord>(key)?.counts;
+  const merged = counts.map((count, index) => count ?? existing?.[index] ?? null);
+  write(key, { counts: merged });
 }
 
 export function loadLocations(bookKey: string | undefined): string | null {

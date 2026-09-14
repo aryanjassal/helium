@@ -1,14 +1,16 @@
 package com.elementite.helium.data.reader.curl
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
-import android.view.animation.DecelerateInterpolator
+import android.view.Display
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -16,17 +18,32 @@ import java.nio.ShortBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
+import com.elementite.helium.R
 
-/** Transient, content-agnostic GPU surface for a Google Books style page turn. */
-class PageCurlView(context: Context) : GLSurfaceView(context) {
-    private val pageRenderer = PageCurlRenderer()
-    private var animator: ValueAnimator? = null
+/** Persistent, content-agnostic GPU surface for a Google Books style page turn. */
+class PageCurlView(
+    context: Context,
+    onMissedFrames: (frameNanos: Long, missedFrames: Int) -> Unit = { _, _ -> },
+) : GLSurfaceView(context) {
+    private val frameBudgetNanos = (
+        1_000_000_000.0 /
+            ((context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f)
+        ).toLong()
+    private val pageRenderer = PageCurlRenderer(
+        spinner = BitmapFactory.decodeResource(resources, R.drawable.progress_72),
+        dispatchFrameCallback = { callback -> post { postOnAnimation(callback) } },
+        requestFrame = ::requestRender,
+        frameBudgetNanos = frameBudgetNanos,
+        onMissedFrames = onMissedFrames,
+    )
     private var progress = 0f
-    private var forward = true
 
     init {
         setEGLContextClientVersion(2)
@@ -41,12 +58,16 @@ class PageCurlView(context: Context) : GLSurfaceView(context) {
         visibility = VISIBLE
     }
 
-    fun begin(source: Bitmap, destination: Bitmap, forward: Boolean): Boolean {
+    fun begin(
+        source: Bitmap,
+        destination: Bitmap,
+        forward: Boolean,
+        sourceLoading: Boolean = false,
+        destinationLoading: Boolean = false,
+    ): Boolean {
         if (source.isRecycled || destination.isRecycled) return false
-        animator?.cancel()
-        this.forward = forward
         progress = 0f
-        pageRenderer.setPages(source, destination, forward)
+        pageRenderer.setPages(source, destination, forward, sourceLoading, destinationLoading)
         requestRender()
         return true
     }
@@ -57,28 +78,24 @@ class PageCurlView(context: Context) : GLSurfaceView(context) {
         requestRender()
     }
 
+    fun replaceDestination(destination: Bitmap, loading: Boolean = false) {
+        if (destination.isRecycled) return
+        pageRenderer.replaceDestination(destination, loading)
+        requestRender()
+    }
+
     fun settle(commit: Boolean, velocityX: Float, finished: (Boolean) -> Unit) {
-        animator?.cancel()
         val target = if (commit) 1f else 0f
         val distance = abs(target - progress)
-        val duration = (90 + distance * 230 - min(abs(velocityX) * 35, 70f)).toLong().coerceAtLeast(80)
-        animator = ValueAnimator.ofFloat(progress, target).apply {
-            this.duration = duration
-            interpolator = DecelerateInterpolator()
-            addUpdateListener {
-                setTurnProgress(it.animatedValue as Float)
-            }
-            doOnEnd {
-                if (!commit) hide()
-                finished(commit)
-            }
-            start()
+        val duration = (90 + distance * 160 - min(abs(velocityX) * 35, 70f)).toLong().coerceAtLeast(80)
+        pageRenderer.settle(progress, target, duration) {
+            progress = target
+            finished(commit)
         }
+        requestRender()
     }
 
     fun hide() {
-        animator?.cancel()
-        animator = null
         pageRenderer.clearPages()
         requestRender()
     }
@@ -89,23 +106,30 @@ class PageCurlView(context: Context) : GLSurfaceView(context) {
     }
 }
 
-private inline fun ValueAnimator.doOnEnd(crossinline action: () -> Unit) {
-    addListener(object : android.animation.AnimatorListenerAdapter() {
-        private var cancelled = false
-        override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
-        override fun onAnimationEnd(animation: android.animation.Animator) { if (!cancelled) action() }
-    })
-}
-
-private class PageCurlRenderer : GLSurfaceView.Renderer {
+private class PageCurlRenderer(
+    private val spinner: Bitmap,
+    private val dispatchFrameCallback: (() -> Unit) -> Unit,
+    private val requestFrame: () -> Unit,
+    private val frameBudgetNanos: Long,
+    private val onMissedFrames: (frameNanos: Long, missedFrames: Int) -> Unit,
+) : GLSurfaceView.Renderer {
     @Volatile var progress = 0f
     private var pendingSource: Bitmap? = null
     private var pendingDestination: Bitmap? = null
     private var forward = true
+    private var sourceLoading = false
+    private var destinationLoading = false
+    private var settleStart = 0L
+    private var settleDuration = 0L
+    private var settleFrom = 0f
+    private var settleTo = 0f
+    private var settleCallback: (() -> Unit)? = null
     private var program = 0
-    private val textures = IntArray(2)
+    private val textures = IntArray(3)
     private var textureDirty = false
     @Volatile private var hasPages = false
+    @Volatile private var nextFrameCallback: (() -> Unit)? = null
+    private var lastFrameNanos = 0L
     private val projection = FloatArray(16)
     private var halfWidth = 1f
     private val vertices = FloatArray((SEGMENTS + 1) * 2 * 6)
@@ -130,10 +154,20 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
         indexBuffer.put(indices).position(0)
     }
 
-    @Synchronized fun setPages(source: Bitmap, destination: Bitmap, forward: Boolean) {
+    @Synchronized fun setPages(
+        source: Bitmap,
+        destination: Bitmap,
+        forward: Boolean,
+        sourceLoading: Boolean,
+        destinationLoading: Boolean,
+    ) {
         pendingSource = source
         pendingDestination = destination
         this.forward = forward
+        this.sourceLoading = sourceLoading
+        this.destinationLoading = destinationLoading
+        settleCallback = null
+        progress = 0f
         textureDirty = true
         hasPages = true
     }
@@ -141,7 +175,29 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
     @Synchronized fun clearPages() {
         pendingSource = null
         pendingDestination = null
+        sourceLoading = false
+        destinationLoading = false
+        settleCallback = null
+        nextFrameCallback = null
         hasPages = false
+    }
+
+    @Synchronized fun replaceDestination(destination: Bitmap, loading: Boolean) {
+        pendingDestination = destination
+        destinationLoading = loading
+        textureDirty = true
+    }
+
+    @Synchronized fun settle(from: Float, to: Float, duration: Long, callback: () -> Unit) {
+        settleFrom = from
+        settleTo = to
+        settleDuration = duration
+        settleStart = SystemClock.uptimeMillis()
+        settleCallback = callback
+    }
+
+    fun afterNextFrame(callback: () -> Unit) {
+        nextFrameCallback = callback
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -152,7 +208,8 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
         program = createProgram(VERTEX_SHADER, FRAGMENT_SHADER)
-        GLES20.glGenTextures(2, textures, 0)
+        GLES20.glGenTextures(3, textures, 0)
+        upload(textures[2], spinner)
         textureDirty = true
     }
 
@@ -168,21 +225,58 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        recordFrameTiming()
+        updateSettlement()
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         uploadPendingTextures()
-        if (!hasPages || pendingSource == null || pendingDestination == null) return
-        GLES20.glUseProgram(program)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMatrix"), 1, false, projection, 0)
-        // A previous-page turn unfolds the destination over the still-flat current page.
-        // A forward turn curls the current page away to reveal the destination beneath it.
-        // Draw the background at the exact WebView plane without depth writes.
-        // Moving it backward to avoid z-fighting changes its projected size.
-        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-        drawFlat(if (forward) textures[1] else textures[0], 0f, 1f)
-        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
-        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
-        updateCurlMesh(progress, forward)
-        drawMesh(if (forward) textures[0] else textures[1])
+        if (hasPages && pendingSource != null && pendingDestination != null) {
+            GLES20.glUseProgram(program)
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMatrix"), 1, false, projection, 0)
+            // A previous-page turn unfolds the destination over the still-flat current page.
+            // A forward turn curls the current page away to reveal the destination beneath it.
+            // Draw the background at the exact WebView plane without depth writes.
+            // Moving it backward to avoid z-fighting changes its projected size.
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            drawFlat(
+                if (forward) textures[1] else textures[0],
+                0f,
+                1f,
+                if (forward) destinationLoading else sourceLoading,
+            )
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+            GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
+            updateCurlMesh(progress, forward)
+            drawMesh(
+                if (forward) textures[0] else textures[1],
+                if (forward) sourceLoading else destinationLoading,
+            )
+        }
+        nextFrameCallback?.let { callback ->
+            nextFrameCallback = null
+            dispatchFrameCallback(callback)
+        }
+        if (settleCallback != null || sourceLoading || destinationLoading) requestFrame()
+    }
+
+    private fun recordFrameTiming() {
+        val now = System.nanoTime()
+        val elapsed = if (lastFrameNanos == 0L) 0L else now - lastFrameNanos
+        lastFrameNanos = now
+        if (!hasPages || elapsed <= frameBudgetNanos * 3 / 2) return
+        val missed = (elapsed / frameBudgetNanos).toInt().coerceAtLeast(1) - 1
+        if (missed > 0) onMissedFrames(elapsed, missed)
+    }
+
+    @Synchronized private fun updateSettlement() {
+        val callback = settleCallback ?: return
+        val elapsed = SystemClock.uptimeMillis() - settleStart
+        val fraction = (elapsed.toFloat() / settleDuration.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        val eased = 1f - (1f - fraction) * (1f - fraction)
+        progress = settleFrom + (settleTo - settleFrom) * eased
+        if (fraction >= 1f) {
+            settleCallback = null
+            afterNextFrame(callback)
+        }
     }
 
     @Synchronized private fun uploadPendingTextures() {
@@ -201,7 +295,7 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
     }
 
-    private fun drawFlat(texture: Int, z: Float, shade: Float) {
+    private fun drawFlat(texture: Int, z: Float, shade: Float, loading: Boolean) {
         val flat = floatArrayOf(
             -halfWidth, -1f, z, 0f, 1f, shade,  -halfWidth, 1f, z, 0f, 0f, shade,
              halfWidth, -1f, z, 1f, 1f, shade,   halfWidth, 1f, z, 1f, 0f, shade,
@@ -209,7 +303,7 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
         vertexBuffer.clear(); vertexBuffer.put(flat).position(0)
         val flatIndices = shortArrayOf(0, 1, 2, 2, 1, 3)
         indexBuffer.clear(); indexBuffer.put(flatIndices).position(0)
-        bind(texture)
+        bind(texture, loading)
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, 6, GLES20.GL_UNSIGNED_SHORT, indexBuffer)
         indexBuffer.clear(); indexBuffer.put(indices).position(0)
     }
@@ -279,15 +373,15 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
         vertexBuffer.clear(); vertexBuffer.put(vertices).position(0)
     }
 
-    private fun drawMesh(texture: Int) {
+    private fun drawMesh(texture: Int, loading: Boolean) {
         indexBuffer.position(0)
-        bind(texture)
+        bind(texture, loading)
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, indices.size, GLES20.GL_UNSIGNED_SHORT, indexBuffer)
     }
 
     private fun smooth(value: Float): Float = value * value * (3f - 2f * value)
 
-    private fun bind(texture: Int) {
+    private fun bind(texture: Int, loading: Boolean) {
         val stride = 6 * 4
         val position = GLES20.glGetAttribLocation(program, "aPosition")
         val texCoord = GLES20.glGetAttribLocation(program, "aTexCoord")
@@ -299,6 +393,26 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uLoading"), if (loading) 1f else 0f)
+        val angle = ((SystemClock.uptimeMillis() % SPINNER_PERIOD_MS) / SPINNER_PERIOD_MS.toFloat()) *
+            (Math.PI * 2.0).toFloat()
+        val cosine = cos(angle)
+        val sine = sin(angle)
+        GLES20.glUniformMatrix2fv(
+            GLES20.glGetUniformLocation(program, "uSpinnerRotation"),
+            1,
+            false,
+            floatArrayOf(cosine, sine, -sine, cosine),
+            0,
+        )
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[2])
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uSpinner"), 1)
+        GLES20.glUniform2f(
+            GLES20.glGetUniformLocation(program, "uSpinnerScale"),
+            halfWidth * 2f / SPINNER_PAGE_FRACTION,
+            2f / SPINNER_PAGE_FRACTION,
+        )
     }
 
     private fun createProgram(vertex: String, fragment: String): Int {
@@ -318,7 +432,9 @@ private class PageCurlRenderer : GLSurfaceView.Renderer {
         const val Q0_X_TARGET = -1.5f
         const val Q1_X_SOURCE = -0.45f
         const val Q1_Z_SOURCE = -0.02f
+        const val SPINNER_PAGE_FRACTION = 0.075f
+        const val SPINNER_PERIOD_MS = 1750L
         const val VERTEX_SHADER = "attribute vec3 aPosition; attribute vec2 aTexCoord; attribute float aShade; uniform mat4 uMatrix; varying vec2 vTexCoord; varying float vShade; void main(){ gl_Position=uMatrix*vec4(aPosition,1.0); vTexCoord=aTexCoord; vShade=aShade; }"
-        const val FRAGMENT_SHADER = "precision mediump float; uniform sampler2D uTexture; varying vec2 vTexCoord; varying float vShade; void main(){ vec4 c=texture2D(uTexture,vTexCoord); gl_FragColor=vec4(c.rgb*vShade,c.a); }"
+        const val FRAGMENT_SHADER = "precision mediump float; uniform sampler2D uTexture; uniform sampler2D uSpinner; uniform float uLoading; uniform mat2 uSpinnerRotation; uniform vec2 uSpinnerScale; varying vec2 vTexCoord; varying float vShade; void main(){ vec4 c=texture2D(uTexture,vTexCoord); if(uLoading>0.5){ vec2 squareSpace=(vTexCoord-vec2(0.5))*uSpinnerScale; vec2 spinnerCoord=uSpinnerRotation*squareSpace+vec2(0.5); vec4 loader=texture2D(uSpinner,spinnerCoord); float inside=step(0.0,spinnerCoord.x)*step(spinnerCoord.x,1.0)*step(0.0,spinnerCoord.y)*step(spinnerCoord.y,1.0); c.rgb=mix(c.rgb,loader.rgb,loader.a*inside); } gl_FragColor=vec4(c.rgb*vShade,c.a); }"
     }
 }

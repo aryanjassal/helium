@@ -16,12 +16,12 @@ enum class PageAnimation(val label: String) {
 
 data class ReadingSettings(
     val fontFamily: String = "serif",
-    val fontSize: Float = 18f,
-    val lineHeight: Float = 1.6f,
+    val fontSize: Float = 16f,
+    val lineHeight: Float = 1.4f,
     val alignment: String = "left",
-    val theme: ReadingTheme = ReadingTheme.Dark,
+    val theme: ReadingTheme = ReadingTheme.Black,
     val brightness: Float? = null,
-    val pageAnimation: PageAnimation = PageAnimation.Slide
+    val pageAnimation: PageAnimation = PageAnimation.Curl
 ) {
     fun rendererJson(): String = JSONObject().apply {
         put("fontFamily", fontFamily)
