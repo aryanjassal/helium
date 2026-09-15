@@ -8,10 +8,6 @@ test('whole-book total matches every navigable screen page', async ({ page, read
   expect(total).toBeGreaterThan(3);
   const visited = await page.evaluate(() => window.readerTest.walkPages());
   expect(visited).toEqual(Array.from({ length: total }, (_, index) => index + 1));
-  await reader.seek(total);
-  expect((await reader.snapshot()).current).toBe(total);
-  await reader.seek(1);
-  expect((await reader.snapshot()).current).toBe(1);
 });
 
 test('the first chapter is ready while remaining chapters paginate in the background', async ({ page, reader }) => {
@@ -40,8 +36,7 @@ test('completed pagination is restored from the matching book and layout cache',
 });
 
 test('typography and a queued resize repaginate without returning to the start', async ({ page, reader }) => {
-  await reader.open();
-  await reader.seek(5);
+  await reader.open({ page: 5 });
   const before = await reader.snapshot();
   await page.evaluate(() => {
     window.readerTest.configure({ fontSize: 30, lineHeight: 2, fontFamily: 'sans-serif' });

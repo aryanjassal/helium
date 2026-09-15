@@ -1,8 +1,8 @@
-import type { ReadingStyle } from '../../../src/epub-publication';
+import type { ReadingStyle } from '../../../src/publication/reading-style';
 import type { PublisherAlignment, ResourceFixture } from './publications';
-import type { ViewportSize } from '../../../src/reader-viewport';
+import type { ViewportSize } from '../../../src/viewport/reader-viewport';
 
-import { ReaderViewport } from '../../../src/reader-viewport';
+import { ReaderViewport } from '../../../src/viewport/reader-viewport';
 import { defaultStyle, LargePublication, prosePublication } from './publications';
 import '../../../src/styles/reader.css';
 
@@ -21,12 +21,10 @@ let viewport: ReaderViewport;
 let publication: ReturnType<typeof prosePublication> | LargePublication;
 let size: ViewportSize;
 let style = defaultStyle;
-let position = { current: 0, total: 0 };
 let releaseBackgroundPagination: (() => void) | null = null;
 
 window.HeliumReader = {
-  onBookReady() {}, onRelocated() {}, onToggleControls() {},
-  onPagination: (current, total) => { position = { current, total }; },
+  onBookReady() {},
   onReaderError: (code, message) => { throw new Error(`${code}: ${message}`); },
 };
 
@@ -60,13 +58,6 @@ const readerTest = {
     const prose = publication;
     viewport.configure(() => prose.setStyle(style));
   },
-  overview() { viewport.setOverview(true); },
-  reading() { viewport.setOverview(false); },
-  seek(page: number) { viewport.goTo(() => publication.locationForPage(page)); },
-  scrub(page: number, finished = false) { viewport.scrubTo(page, finished); },
-  next() { return viewport.next(); },
-  previous() { return viewport.previous(); },
-  hold(direction: 'forward' | 'backward' | null) { viewport.setHeldDirection(direction); },
   block(page: number) { if (publication instanceof LargePublication) publication.block(page); },
   release(page: number) { if (publication instanceof LargePublication) publication.release(page); },
   releaseBackgroundPagination() {
@@ -79,7 +70,9 @@ const readerTest = {
     const loadedPages = [...viewer.querySelectorAll<HTMLIFrameElement>('iframe')]
       .filter(frame => frame.style.visibility === 'visible')
       .map(frame => Number((frame.parentElement as HTMLElement).dataset.page));
-    return { ...position, visualPage: 1 - offset / size.width, loadedPages,
+    const visualPage = 1 - offset / size.width;
+    return { current: Math.round(visualPage), total: viewer.children[0].children.length,
+      visualPage, loadedPages,
       paginationComplete: 'paginationComplete' in publication
         ? publication.paginationComplete()
         : true,
@@ -89,12 +82,11 @@ const readerTest = {
     if (publication instanceof LargePublication) throw new Error('Page measurement requires prose');
     const frame = document.createElement('iframe');
     document.body.append(frame);
-    const input = { action() {}, drag() {}, release() {}, cancel() {} };
     const positions: number[] = [];
     try {
       let location = { section: 0, page: 0 } as Parameters<typeof publication.render>[1] | null;
       while (location) {
-        const page = await publication.render(frame, location, size, input);
+        const page = await publication.render(frame, location, size);
         positions.push(publication.pagePosition(page).current);
         location = publication.adjacent(page, 'forward');
       }

@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
-import com.elementite.helium.data.reader.EpubReaderEngine
 import com.elementite.helium.data.reader.BitmapReaderEngine
 import com.elementite.helium.data.reader.ReaderEngine
 import com.elementite.helium.data.reader.ReaderEngineListener
@@ -144,8 +143,7 @@ fun ReaderScreen(
                 overviewBackgroundColor = overviewBackgroundColor,
                 initialStyle = settings.rendererJson()
             )
-            if (USE_BITMAP_READER) common.createBitmap(engineListener)
-            else common.createLegacy(engineListener)
+            common.createBitmap(engineListener)
         }
         create(listener)
     }
@@ -260,8 +258,6 @@ fun ReaderScreen(
 
 private fun Color.toCssHex(): String = String.format("#%06X", toArgb() and 0xFFFFFF)
 
-private const val USE_BITMAP_READER = true
-
 private data class ReaderEngineArguments(
     val context: Context,
     val sourceUri: String,
@@ -279,10 +275,6 @@ private data class ReaderEngineArguments(
         foregroundColor, accentColor, overviewBackgroundColor, initialStyle, listener
     )
 
-    fun createLegacy(listener: ReaderEngineListener): ReaderEngine = EpubReaderEngine(
-        context, sourceUri.toUri(), contentHash, locator, initialProgress, backgroundColor,
-        foregroundColor, accentColor, initialStyle, listener
-    )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

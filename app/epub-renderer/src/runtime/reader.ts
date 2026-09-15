@@ -1,12 +1,12 @@
-import type { ReadingStyle } from './epub-publication';
+import type { ReadingStyle } from '../publication/reading-style';
 import type { Book } from '@likecoin/epub-ts';
-import type { PublicationLocation, ViewportSize } from './reader-viewport';
+import type { PublicationLocation, RenderedPage, ViewportSize } from '../viewport/reader-viewport';
 
 import ePub, { EpubCFI } from '@likecoin/epub-ts';
-import { debugLog } from './debug';
-import { errorCode } from './errors';
-import { EpubPublication } from './epub-publication';
-import { ReaderViewport } from './reader-viewport';
+import { debugLog } from '../shared/debug';
+import { errorCode } from '../shared/errors';
+import { EpubPublication } from '../publication/epub-publication';
+import { ReaderViewport } from '../viewport/reader-viewport';
 import { loadLocations, saveLocations } from './reader-cache';
 
 // Default theme colours used when the native side does not pass its own.
@@ -197,64 +197,6 @@ function isSuccessfulArrayBufferResponse(
 /**
  * Turns the next page in the current book, if one is open. No-op otherwise.
  */
-export async function nextPage(): Promise<void> {
-  await readerViewport?.next();
-}
-
-/**
- * Turns to the previous page in the current book, if one is open. No-op
- * otherwise.
- */
-export async function previousPage(): Promise<void> {
-  await readerViewport?.previous();
-}
-
-/**
- * Sets the held playback direction for audio, or clears it when `null` is
- * passed. No-op when no book is open.
- */
-export function setVolumeDirection(
-  direction: 'forward' | 'backward' | null,
-): void {
-  readerViewport?.setHeldDirection(direction);
-}
-
-export function setPageAnimation(animation: 'slide' | 'curl'): void {
-  readerViewport?.setPageAnimation(animation);
-}
-
-export function commitCurl(direction: 'forward' | 'backward'): void {
-  readerViewport?.commitCurl(direction);
-}
-
-export function cancelCurl(): void {
-  readerViewport?.cancelCurl();
-}
-
-/** Prepare a stationary staging WebView and correlate its native capture request. */
-export async function prepareStagingPage(
-  pageNumber: number,
-  requestId: number,
-  generation: number,
-): Promise<void> {
-  try {
-    const page = await readerViewport?.prepareSnapshotPage(pageNumber);
-    if (!page) throw new Error('Staging reader is not ready');
-    const preparedPage = activePublication?.pagePosition(page).current ?? pageNumber;
-    window.HeliumReader?.onStagingPageReady?.(
-      requestId,
-      generation,
-      preparedPage,
-    );
-  } catch (error) {
-    window.HeliumReader?.onStagingPageError?.(
-      requestId,
-      generation,
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-}
-
 /** Prepare one viewport-local page and return its immutable publication identity. */
 export async function prepareBitmapPage(
   pageNumber: number,
@@ -351,7 +293,7 @@ export async function prepareBitmapHref(
 }
 
 function publishBitmapPage(
-  page: import('./reader-viewport').RenderedPage,
+  page: RenderedPage,
   requestId: number,
   generation: number,
 ): void {
@@ -452,12 +394,6 @@ function reportReaderError(error: unknown): void {
   );
 }
 
-/** Overview is a transform of the real pages, so opening controls never repaginates. */
-export function setOverview(visible: boolean): void {
-  if (readerViewport) readerViewport.setOverview(visible);
-  else requireViewer().classList.toggle('reader-overview', visible);
-}
-
 export function setReadingStyle(style: ReadingStyle): void {
   const key = JSON.stringify(style);
   if (requestedStyle === key) return;
@@ -467,13 +403,4 @@ export function setReadingStyle(style: ReadingStyle): void {
     currentBackground = style.background;
     document.documentElement.style.setProperty('--reader-background', currentBackground);
   });
-}
-
-export function seekPage(page: number): void {
-  if (!Number.isFinite(page)) return;
-  readerViewport?.goTo(() => activePublication!.locationForPage(page));
-}
-
-export function scrubPage(page: number, finished = false): void {
-  readerViewport?.scrubTo(page, finished);
 }

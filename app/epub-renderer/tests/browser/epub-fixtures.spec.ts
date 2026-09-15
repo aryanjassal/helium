@@ -53,9 +53,6 @@ test('the valid fixture opens in the production reader and paints its first page
     document.body.append(status);
     window.HeliumReader = {
       onBookReady: () => { status.textContent = 'ready'; },
-      onPagination: () => undefined,
-      onRelocated: () => undefined,
-      onToggleControls: () => undefined,
       onReaderError: (code, message) => { status.textContent = `error:${code}:${message}`; },
     };
     void window.HeliumEpub.openBook(
@@ -77,9 +74,6 @@ test('bitmap metadata exposes visible contents links and resolves their targets'
     } = {};
     window.HeliumReader = {
       onBookReady: resolveReady,
-      onPagination: () => undefined,
-      onRelocated: () => undefined,
-      onToggleControls: () => undefined,
       onReaderError: (_code, message) => bitmapCallbacks.reject?.(new Error(message)),
       onBitmapPageReady: (_request, _generation, json) => bitmapCallbacks.resolve?.(json),
       onBitmapPageError: (_request, _generation, message) => bitmapCallbacks.reject?.(new Error(message)),

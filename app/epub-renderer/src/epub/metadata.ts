@@ -1,10 +1,10 @@
 // Metadata flows from EPUB bytes to a normalized result, then to the Android payload.
 // Series parsing supports both Calibre metadata and EPUB collection refinements.
 
-import type { ParsedEpubMetadata } from './types';
+import type { ParsedEpubMetadata } from '../bridge/types';
 
 import ePub from '@likecoin/epub-ts';
-import { errorCode } from './errors';
+import { errorCode } from '../shared/errors';
 
 /** Open EPUB bytes, collect package metadata, and release the book before returning. */
 export async function parseMetadata(

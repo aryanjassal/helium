@@ -1,3 +1,5 @@
+// Persistence is intentionally isolated from publication/layout code. Callers own
+// cache identity and invalidation; this module only stores bounded JSON records.
 const CACHE_PREFIX = 'helium-reader-v1';
 const CACHE_INDEX_KEY = `${CACHE_PREFIX}:index`;
 const MAX_CACHE_ENTRIES = 24;

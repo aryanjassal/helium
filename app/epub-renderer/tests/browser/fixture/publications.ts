@@ -1,8 +1,8 @@
 import type { Book } from '@likecoin/epub-ts';
-import type { ReadingStyle } from '../../../src/epub-publication';
-import type { Publication, PublicationLocation, RenderedPage } from '../../../src/reader-viewport';
+import type { ReadingStyle } from '../../../src/publication/reading-style';
+import type { Publication, PublicationLocation, RenderedPage } from '../../../src/viewport/reader-viewport';
 
-import { EpubPublication } from '../../../src/epub-publication';
+import { EpubPublication } from '../../../src/publication/epub-publication';
 import alignmentHtml from './alignment.html?raw';
 
 export const defaultStyle: ReadingStyle = {

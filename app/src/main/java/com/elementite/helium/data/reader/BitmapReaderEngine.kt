@@ -1265,10 +1265,6 @@ class BitmapReaderEngine(
             startIfReady()
         }
 
-        @JavascriptInterface fun onPagination(current: Int, total: Int) = Unit
-        @JavascriptInterface fun onRelocated(locator: String, progress: Double) = Unit
-        @JavascriptInterface fun onToggleControls() = Unit
-
         @JavascriptInterface
         fun onReaderSettled() = dispatch {
             if (state == ReaderState.Reflowing && worker === primary && worker.active == null &&

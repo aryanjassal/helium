@@ -15,7 +15,6 @@ body,
   background: var(--reader-background, #121212);
   visibility: visible;
   opacity: 1;
-  touch-action: pan-y;
 }
 
 #helium-page-track {
@@ -29,7 +28,6 @@ body,
   padding: 0;
   overflow: visible;
   transform: translate3d(0, 0, 0);
-  will-change: transform;
 }
 
 .helium-page-frame {
@@ -42,32 +40,6 @@ body,
   border: 0;
   overflow: hidden;
   background: transparent;
-  will-change: transform;
-}
-
-/* Keep the intrinsic page size while exposing the real neighboring carousel slots. */
-#viewer {
-  transform-origin: center;
-  transition: transform 240ms ease;
-}
-
-#viewer.reader-overview {
-  transform: scale(0.7);
-  overflow: visible;
-  background: transparent;
-}
-
-.reader-overview .helium-page-slot {
-  /* Scale the whole page to create a gap without cutting into its text gutters. */
-  transform: scale(0.94);
-  transform-origin: center;
-  clip-path: inset(0 round 14px);
-  border-radius: 14px;
-}
-
-html:has(#viewer.reader-overview),
-body:has(#viewer.reader-overview) {
-  background: #211e24;
 }
 
 .helium-page-slot {
