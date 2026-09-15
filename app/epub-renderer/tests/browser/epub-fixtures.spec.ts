@@ -66,3 +66,68 @@ test('the valid fixture opens in the production reader and paints its first page
   await expect(page.locator('#fixture-status')).toHaveText('ready');
   expect(await page.locator('#viewer iframe').count()).toBeGreaterThan(0);
 });
+
+test('bitmap metadata exposes visible contents links and resolves their targets', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    let resolveReady!: () => void;
+    const ready = new Promise<void>(resolve => { resolveReady = resolve; });
+    const bitmapCallbacks: {
+      resolve?: (value: string) => void;
+      reject?: (reason: Error) => void;
+    } = {};
+    window.HeliumReader = {
+      onBookReady: resolveReady,
+      onPagination: () => undefined,
+      onRelocated: () => undefined,
+      onToggleControls: () => undefined,
+      onReaderError: (_code, message) => bitmapCallbacks.reject?.(new Error(message)),
+      onBitmapPageReady: (_request, _generation, json) => bitmapCallbacks.resolve?.(json),
+      onBitmapPageError: (_request, _generation, message) => bitmapCallbacks.reject?.(new Error(message)),
+    };
+    void window.HeliumEpub.openBook(
+      '/test-epubs/alice-valid.epub', null, '#ffffff', '#111111', '#3367d6',
+      undefined, 'alice-link-fixture', 0, false,
+    );
+    await ready;
+    const prepare = (pageNumber: number): Promise<Record<string, unknown>> =>
+      new Promise((resolve, reject) => {
+        bitmapCallbacks.resolve = json => resolve(JSON.parse(json) as Record<string, unknown>);
+        bitmapCallbacks.reject = reject;
+        void window.HeliumEpub.prepareBitmapPage(pageNumber, pageNumber, 1);
+      });
+    let link: Record<string, unknown> | undefined;
+    let actions: Array<Record<string, unknown>> = [];
+    for (let pageNumber = 1; pageNumber <= 12 && !link; pageNumber += 1) {
+      const metadata = await prepare(pageNumber);
+      const semantics = metadata.semantics as { actions?: Array<Record<string, unknown>> };
+      actions = semantics.actions ?? [];
+      link = actions.find(action => action.type === 'internal-link');
+    }
+    if (!link) throw new Error('No visible internal contents link found');
+    const destination = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      bitmapCallbacks.resolve = json => resolve(JSON.parse(json) as Record<string, unknown>);
+      bitmapCallbacks.reject = reject;
+      void window.HeliumEpub.prepareBitmapHref(
+        link.sourceSection as number,
+        link.target as string,
+        100,
+        1,
+      );
+    });
+    return { link, actions, destination };
+  });
+  expect(result.link.target).toContain('.xhtml#');
+  expect(result.destination.locator).toMatch(/^epubcfi\(/);
+  for (let first = 0; first < result.actions.length; first += 1) {
+    for (let second = first + 1; second < result.actions.length; second += 1) {
+      const a = result.actions[first];
+      const b = result.actions[second];
+      if (a.target === b.target) continue;
+      const intersects = Number(a.left) < Number(b.right) &&
+        Number(b.left) < Number(a.right) &&
+        Number(a.top) < Number(b.bottom) &&
+        Number(b.top) < Number(a.bottom);
+      expect(intersects).toBe(false);
+    }
+  }
+});

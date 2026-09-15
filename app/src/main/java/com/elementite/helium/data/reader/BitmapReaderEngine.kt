@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.util.Log
 import android.view.View
@@ -27,7 +28,11 @@ import com.elementite.helium.data.reader.bitmap.BookLocation
 import com.elementite.helium.data.reader.bitmap.LayoutKey
 import com.elementite.helium.data.reader.bitmap.OffscreenPageWebView
 import com.elementite.helium.data.reader.bitmap.PageId
+import com.elementite.helium.data.reader.bitmap.PageAction
+import com.elementite.helium.data.reader.bitmap.PageActionRegion
+import com.elementite.helium.data.reader.bitmap.PageSemantics
 import com.elementite.helium.data.reader.bitmap.ReaderState
+import com.elementite.helium.data.reader.bitmap.RenderQuality
 import com.elementite.helium.data.reader.bitmap.ReaderDiagnostics
 import com.elementite.helium.data.reader.bitmap.RenderedPage
 import com.elementite.helium.data.reader.bitmap.ThreePageRepository
@@ -35,6 +40,8 @@ import com.elementite.helium.data.reader.bitmap.TurnDirection
 import com.elementite.helium.data.reader.curl.PageCurlView
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Bitmap reader: WebViews produce pixels and a persistent native compositor owns page turns. */
 class BitmapReaderEngine(
@@ -74,11 +81,17 @@ class BitmapReaderEngine(
     private var layoutKey: LayoutKey? = null
     private var pendingTrimLevel = 0
     private var overviewVisible = false
+    private var overviewRequested = false
     private val diagnostics = ReaderDiagnostics()
     private val bitmapPool = BitmapPool()
     private val repository = ThreePageRepository<RenderedPage> { bitmapPool.release(it.bitmap) }
     private val overviewCache = linkedMapOf<Int, RenderedPage>()
     private var overviewFocusPage = 1
+    private var pendingSeekPage: Int? = null
+    private var replacementLoading = false
+    private var promotedOverviewPage: RenderedPage? = null
+    private var promotionStartedAtNanos = 0L
+    private var promotionTargetPage: Int? = null
     private val compositor = BitmapPageView(context).apply {
         setBackgroundColor(pageColor)
         onNavigate = ::turn
@@ -86,6 +99,11 @@ class BitmapReaderEngine(
         onTurnProgress = { progress -> curlView.setTurnProgress(progress) }
         onTurnRelease = ::releaseInteractiveTurn
         onToggleControls = listener::onToggleControls
+        onPageAction = { action ->
+            if (action is PageAction.InternalLink && state == ReaderState.Idle) {
+                beginHrefReplacement(action.sourceSection, action.href)
+            }
+        }
     }
     private val curlView = PageCurlView(context) { frameNanos, missedFrames ->
         diagnostics.record(
@@ -97,11 +115,28 @@ class BitmapReaderEngine(
         onSelectPage = { page ->
             overviewFocusPage = page
             requestOverviewNeighborhood(page)
-            if (state == ReaderState.Idle && page != currentPageNumber) beginReplacement(page)
+        }
+        onActivatePage = { page ->
+            overviewFocusPage = page
+            if (page != currentPageNumber) requestReplacement(page)
         }
         onRequestPages = { range ->
             overviewFocusPage = (range.first + range.last) / 2
             requestOverviewNeighborhood(overviewFocusPage)
+        }
+        onMotionChanged = { moving ->
+            if (moving) {
+                // WebView.draw() and bitmap publication both touch the UI thread.
+                // Let already-cached cards move freely and defer that work until
+                // the strip has spring-snapped to rest.
+                prefetch.cancelRequests()
+                diagnostics.record("overview_motion", "moving=true rendering=deferred")
+            } else {
+                diagnostics.record("overview_motion", "moving=false rendering=resumed")
+            }
+        }
+        onCenteredPageChanged = { page ->
+            listener.onPagination(page, totalPages)
         }
         onExit = listener::onToggleControls
     }
@@ -151,11 +186,12 @@ class BitmapReaderEngine(
     }
 
     override fun setOverview(visible: Boolean) {
-        if (destroyed || overviewVisible == visible) return
-        overviewVisible = visible
+        if (destroyed || overviewRequested == visible) return
+        overviewRequested = visible
         cancelTurnImmediately()
         heldDirection = null
         if (visible) {
+            overviewVisible = true
             val snapshot = repository.snapshot()
             overviewView.show(
                 currentPageNumber,
@@ -164,7 +200,17 @@ class BitmapReaderEngine(
                 overviewBackgroundColor,
                 pageColor,
             )
-        } else overviewView.hide()
+        } else {
+            // A tapped overview page has already published its target from
+            // beginReplacement(). Do not briefly replace that with the old
+            // fully-rendered page while the selected page is being prepared.
+            if (!replacementLoading) listener.onPagination(currentPageNumber, totalPages)
+            overviewView.hide {
+                // Keep repository/cache publications flowing into the overlay until
+                // its last full-page handoff frame can no longer reference them.
+                if (!overviewRequested) overviewVisible = false
+            }
+        }
     }
 
     override fun setPageAnimation(animation: String) {
@@ -175,6 +221,7 @@ class BitmapReaderEngine(
     override fun setReadingStyle(json: String) {
         if (destroyed || style == json) return
         cancelTurnImmediately()
+        cancelReplacementForLayoutReflow()
         style = json
         styleRevision += 1
         clearOverviewCache()
@@ -196,12 +243,33 @@ class BitmapReaderEngine(
     }
 
     override fun scrubPage(page: Float, finished: Boolean) {
-        if (finished && page.isFinite()) seekPage(page.toInt())
+        if (!page.isFinite()) return
+        if (overviewVisible) overviewView.scrubTo(page, finished)
+        else if (finished) seekPage(page.toInt())
     }
 
     override fun seekPage(page: Int) {
-        if (destroyed || state != ReaderState.Idle || page < 1) return
-        beginReplacement(page.coerceAtMost(totalPages.coerceAtLeast(page)))
+        if (destroyed || page < 1) return
+        val target = page.coerceAtMost(totalPages.coerceAtLeast(page))
+        if (overviewVisible) overviewView.animateToPage(target) else requestReplacement(target)
+    }
+
+    private fun requestReplacement(page: Int) {
+        if (state == ReaderState.Reflowing) {
+            if (replacementLoading) {
+                pendingSeekPage = null
+                beginReplacement(page)
+            } else {
+                pendingSeekPage = page
+            }
+            return
+        }
+        if (state != ReaderState.Idle) {
+            pendingSeekPage = page
+            return
+        }
+        pendingSeekPage = null
+        beginReplacement(page)
     }
 
     override fun next() = turn(TurnDirection.FORWARD)
@@ -213,6 +281,7 @@ class BitmapReaderEngine(
         val newKey = createLayoutKey()
         if (newKey == layoutKey) return
         cancelTurnImmediately()
+        cancelReplacementForLayoutReflow()
         layoutKey = newKey
         if (!openingStarted) {
             openingStarted = true
@@ -246,11 +315,44 @@ class BitmapReaderEngine(
         cancelTurnImmediately()
         generation += 1
         state = ReaderState.Reflowing
-        compositor.setTargetLoading(true)
+        replacementLoading = true
+        val cachedPreview = overviewCache.remove(page)
+        val preview = cachedPreview?.takeIf {
+            !it.bitmap.isRecycled && it.layoutKey == layoutKey
+        }
+        if (cachedPreview != null && preview == null && !cachedPreview.bitmap.isRecycled) {
+            bitmapPool.release(cachedPreview.bitmap)
+        }
+        val previousPromotion = promotedOverviewPage
+        promotedOverviewPage = preview
+        if (preview != null) compositor.showPreviewDuringPromotion(preview)
+        else compositor.showBlankLoading(pageColor)
+        promotionStartedAtNanos = if (preview != null) System.nanoTime() else 0L
+        promotionTargetPage = if (preview != null) page else null
+        diagnostics.record(
+            "replacement_started",
+            "page=$page preview=${preview != null} generation=$generation",
+        )
+        previousPromotion?.takeIf { it !== preview }?.let(::releaseAfterDisplayHandoff)
         listener.onPagination(page, totalPages)
         primary.cancelRequests()
         prefetch.cancelRequests()
         primary.request(page, generation, Slot.CURRENT)
+    }
+
+    private fun beginHrefReplacement(sourceSection: Int, href: String) {
+        cancelTurnImmediately()
+        generation += 1
+        state = ReaderState.Reflowing
+        replacementLoading = true
+        promotedOverviewPage?.let(::releaseAfterDisplayHandoff)
+        promotedOverviewPage = null
+        promotionStartedAtNanos = 0L
+        promotionTargetPage = null
+        compositor.showBlankLoading(pageColor)
+        primary.cancelRequests()
+        prefetch.cancelRequests()
+        primary.requestHref(sourceSection, href, generation, Slot.CURRENT)
     }
 
     private fun requestOverviewNeighborhood(center: Int) {
@@ -260,10 +362,15 @@ class BitmapReaderEngine(
         val snapshot = repository.snapshot()
         val resident = listOfNotNull(snapshot.previous, snapshot.current, snapshot.next)
             .mapTo(mutableSetOf(), RenderedPage::pageNumber)
+        promotedOverviewPage?.let { resident += it.pageNumber }
         prefetch.retainOverviewRequests(wanted)
-        for (page in wanted) {
+        val prioritized = wanted.sortedBy { page -> abs(page - center) }
+        var availableRequests = (MAX_OVERVIEW_REQUESTS - prefetch.overviewRequestCount()).coerceAtLeast(0)
+        for (page in prioritized) {
+            if (availableRequests == 0) break
             if (page !in overviewCache && page !in resident && !prefetch.hasPageRequest(page)) {
                 prefetch.request(page, generation, Slot.OVERVIEW)
+                availableRequests -= 1
             }
         }
         overviewCache.keys.filter { it !in wanted }.forEach { number ->
@@ -408,6 +515,7 @@ class BitmapReaderEngine(
                 curlView.hide()
                 recycleCurlOverlay()
             }
+            pendingSeekPage?.let(::requestReplacement)
             resumePendingIfReady()
             retryExactPagination()
             applyPendingMemoryPressure()
@@ -422,7 +530,7 @@ class BitmapReaderEngine(
         pendingTurnCount = 0
         curlView.hide()
         recycleCurlOverlay()
-        compositor.setTargetLoading(false)
+        if (!replacementLoading) compositor.setTargetLoading(false)
         if (state == ReaderState.Turning) state = ReaderState.Idle
     }
 
@@ -514,6 +622,14 @@ class BitmapReaderEngine(
             diagnostics.record("capture_rejected", "worker=${worker.name} request=${request.id}")
             return
         }
+        if (request.preparedAtNanos == 0L) {
+            request.preparedAtNanos = System.nanoTime()
+            diagnostics.record(
+                "renderer_prepare_complete",
+                "worker=${worker.name} request=${request.id} slot=${request.slot} " +
+                    "durationMs=${(request.preparedAtNanos - request.startedAtNanos) / 1_000_000.0}",
+            )
+        }
         val metadata = JSONObject(json)
         if (request.kind == RequestKind.PAGE && metadata.getInt("pageNumber") != request.page) {
             diagnostics.record(
@@ -522,8 +638,7 @@ class BitmapReaderEngine(
             )
             worker.complete(request)
             if (request.slot == Slot.CURRENT) {
-                compositor.setTargetLoading(false)
-                listener.onError("The EPUB renderer returned the wrong page")
+                failCurrentRender("The EPUB renderer returned the wrong page")
             }
             return
         }
@@ -532,23 +647,40 @@ class BitmapReaderEngine(
         val height = worker.webView.height
         if (width != compositor.width || height != compositor.height || width <= 0 || height <= 0) {
             worker.complete(request)
-            if (request.slot == Slot.CURRENT) listener.onError("EPUB page dimensions do not match the reader viewport")
+            if (request.slot == Slot.CURRENT) {
+                failCurrentRender("EPUB page dimensions do not match the reader viewport")
+            }
             return
         }
-        val invalidation = worker.webView.invalidationVersion
+        request.visualStateStartedAtNanos = System.nanoTime()
         worker.webView.postVisualStateCallback(request.id.toLong(), object : WebView.VisualStateCallback() {
             override fun onComplete(requestId: Long) {
                 worker.webView.postOnAnimation {
                     if (destroyed || request.generation != generation || request !== worker.active) return@postOnAnimation
-                    if (worker.webView.invalidationVersion != invalidation && request.paintAttempts++ < MAX_PAINT_RETRIES) {
-                        accept(worker, request, json)
-                        return@postOnAnimation
-                    }
-                    val buffer = acquireBitmapBuffer(width, height)
+                    diagnostics.record(
+                        "visual_state_complete",
+                        "worker=${worker.name} request=${request.id} " +
+                            "durationMs=${(System.nanoTime() - request.visualStateStartedAtNanos) / 1_000_000.0}",
+                    )
+                    val quality = if (request.slot == Slot.OVERVIEW) {
+                        RenderQuality.OVERVIEW
+                    } else RenderQuality.READING
+                    val outputScale = if (quality == RenderQuality.OVERVIEW) {
+                        minOf(
+                            OVERVIEW_LINEAR_SCALE,
+                            OVERVIEW_MAX_DIMENSION_PX.toFloat() / maxOf(width, height),
+                        )
+                    } else 1f
+                    val outputWidth = (width * outputScale).roundToInt().coerceAtLeast(1)
+                    val outputHeight = (height * outputScale).roundToInt().coerceAtLeast(1)
+                    val bitmapConfig = if (quality == RenderQuality.OVERVIEW) {
+                        Bitmap.Config.RGB_565
+                    } else Bitmap.Config.ARGB_8888
+                    val buffer = acquireBitmapBuffer(outputWidth, outputHeight, bitmapConfig)
                     if (buffer == null) {
                         worker.complete(request)
                         if (request.slot == Slot.CURRENT) {
-                            listener.onError("Not enough memory to render this EPUB page")
+                            failCurrentRender("Not enough memory to render this EPUB page")
                         }
                         return@postOnAnimation
                     }
@@ -556,12 +688,17 @@ class BitmapReaderEngine(
                     val captureStart = System.nanoTime()
                     canvas.save()
                     canvas.drawColor(pageColor)
+                    canvas.scale(
+                        outputWidth.toFloat() / width,
+                        outputHeight.toFloat() / height,
+                    )
                     canvas.clipRect(0, 0, width, height)
                     worker.webView.paintPage(canvas)
                     canvas.restore()
                     diagnostics.record(
                         "capture_complete",
-                        "worker=${worker.name} request=${request.id} durationMs=" +
+                        "worker=${worker.name} request=${request.id} quality=$quality " +
+                            "output=${outputWidth}x$outputHeight durationMs=" +
                             ((System.nanoTime() - captureStart) / 1_000_000.0),
                     )
                     val location = BookLocation(metadata.getString("locator"))
@@ -580,13 +717,17 @@ class BitmapReaderEngine(
                         start = location,
                         end = location,
                         bitmap = buffer.bitmap,
-                        contentRect = Rect(0, 0, width, height),
+                        contentRect = Rect(0, 0, outputWidth, outputHeight),
                         backgroundColor = pageColor,
                         pageNumber = stablePageNumber,
                         totalPages = stableTotal,
                         progress = metadata.getDouble("progress").coerceIn(0.0, 1.0),
                         producer = worker.name,
-                        createdAtNanos = System.nanoTime()
+                        createdAtNanos = System.nanoTime(),
+                        quality = quality,
+                        semantics = if (quality == RenderQuality.READING) {
+                            parsePageSemantics(metadata, outputWidth, outputHeight)
+                        } else PageSemantics.EMPTY,
                     )
                     publish(request, page)
                     worker.complete(request)
@@ -608,22 +749,42 @@ class BitmapReaderEngine(
         }
         when (request.slot) {
             Slot.CURRENT -> {
+                replacementLoading = false
                 pendingTurn = null
                 knownBoundary = null
-                repository.reset(page)
+                val retainedPages = transferRepositoryPagesToOverview(page)
+                repository.reset(page) { outgoing ->
+                    retainedPages.any { retained -> retained === outgoing }
+                }
                 currentPageNumber = page.pageNumber
                 if (paginationExact) totalPages = page.totalPages
                 compositor.show(page)
+                if (promotionTargetPage == page.pageNumber && promotionStartedAtNanos != 0L) {
+                    diagnostics.record(
+                        "quality_promotion_complete",
+                        "page=${page.pageNumber} request=${request.id} durationMs=" +
+                            ((System.nanoTime() - promotionStartedAtNanos) / 1_000_000.0),
+                    )
+                }
+                promotionStartedAtNanos = 0L
+                promotionTargetPage = null
+                promotedOverviewPage?.let(::releaseAfterDisplayHandoff)
+                promotedOverviewPage = null
                 publishLocation(page)
                 val firstReady = state == ReaderState.Opening
                 state = ReaderState.Idle
                 Log.d(LOG_TAG, "Published current page ${page.pageNumber}/${page.totalPages}")
                 if (firstReady) listener.onReady()
-                if (reconcileExactPagination()) return
-                val forwardWorker = if (firstReady) prefetch else primary
-                forwardWorker.requestAdjacent(TurnDirection.FORWARD, generation, Slot.NEXT, page.id)
-                primary.requestAdjacent(TurnDirection.BACKWARD, generation, Slot.PREVIOUS, page.id)
-                heldDirection?.let { direction -> compositor.post { turn(direction) } }
+                val pendingSeek = pendingSeekPage
+                if (pendingSeek != null) {
+                    requestReplacement(pendingSeek)
+                } else {
+                    if (reconcileExactPagination()) return
+                    val forwardWorker = if (firstReady) prefetch else primary
+                    forwardWorker.requestAdjacent(TurnDirection.FORWARD, generation, Slot.NEXT, page.id)
+                    primary.requestAdjacent(TurnDirection.BACKWARD, generation, Slot.PREVIOUS, page.id)
+                    heldDirection?.let { direction -> compositor.post { turn(direction) } }
+                }
             }
             Slot.PREVIOUS -> {
                 repository.putPrevious(page)
@@ -644,11 +805,15 @@ class BitmapReaderEngine(
                     if (old !== page) bitmapPool.release(old.bitmap)
                 }
                 overviewView.updatePage(page)
+                // Maintain a three-request rolling window, nearest pages first.
+                requestOverviewNeighborhood(overviewFocusPage)
             }
         }
         diagnostics.record(
             "page_published",
-            "request=${request.id} slot=${request.slot} page=${page.pageNumber} producer=${page.producer}",
+            "request=${request.id} slot=${request.slot} page=${page.pageNumber} " +
+                "quality=${page.quality} producer=${page.producer} totalMs=" +
+                ((System.nanoTime() - request.startedAtNanos) / 1_000_000.0),
         )
         if (overviewVisible && request.slot != Slot.OVERVIEW) {
             if (request.slot == Slot.CURRENT) updateOverviewWindow() else overviewView.updatePage(page)
@@ -662,6 +827,70 @@ class BitmapReaderEngine(
             totalPages,
             overviewCache.values + listOfNotNull(snapshot.previous, snapshot.current, snapshot.next),
         )
+    }
+
+    private fun parsePageSemantics(
+        metadata: JSONObject,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+    ): PageSemantics {
+        val encoded = metadata.optJSONObject("semantics")?.optJSONArray("actions")
+            ?: return PageSemantics.EMPTY
+        // DOM geometry is expressed in WebView CSS pixels, while Android captures
+        // and displays the bitmap in physical pixels. Scale through the viewport
+        // dimensions reported alongside the semantic snapshot.
+        val viewportWidth = metadata.optDouble("width", bitmapWidth.toDouble())
+            .takeIf { it.isFinite() && it > 0.0 } ?: bitmapWidth.toDouble()
+        val viewportHeight = metadata.optDouble("height", bitmapHeight.toDouble())
+            .takeIf { it.isFinite() && it > 0.0 } ?: bitmapHeight.toDouble()
+        val scaleX = bitmapWidth / viewportWidth.toFloat()
+        val scaleY = bitmapHeight / viewportHeight.toFloat()
+        val actions = buildList {
+            for (index in 0 until encoded.length()) {
+                val action = encoded.optJSONObject(index) ?: continue
+                val left = action.optDouble("left", Double.NaN).toFloat() * scaleX
+                val top = action.optDouble("top", Double.NaN).toFloat() * scaleY
+                val right = action.optDouble("right", Double.NaN).toFloat() * scaleX
+                val bottom = action.optDouble("bottom", Double.NaN).toFloat() * scaleY
+                if (!left.isFinite() || !top.isFinite() || !right.isFinite() ||
+                    !bottom.isFinite() || right <= left || bottom <= top) continue
+                val target = action.optString("target")
+                if (target.isBlank()) continue
+                val pageAction = when (action.optString("type")) {
+                    "internal-link" -> PageAction.InternalLink(
+                        action.optInt("sourceSection"),
+                        target,
+                    )
+                    // External navigation has no policy yet, so it must not
+                    // consume the reader's ordinary tap zones.
+                    "external-link" -> continue
+                    else -> continue
+                }
+                add(PageActionRegion(RectF(left, top, right, bottom), pageAction))
+            }
+        }
+        return PageSemantics(actions)
+    }
+
+    /** Move still-nearby bitmap ownership out of the three-slot reading set before reset. */
+    private fun transferRepositoryPagesToOverview(incoming: RenderedPage): List<RenderedPage> {
+        if (!overviewVisible) return emptyList()
+        val wanted = (overviewFocusPage - OVERVIEW_CACHE_RADIUS).coerceAtLeast(1)..
+            (overviewFocusPage + OVERVIEW_CACHE_RADIUS).coerceAtMost(totalPages.coerceAtLeast(1))
+        val retained = mutableListOf<RenderedPage>()
+        val snapshot = repository.snapshot()
+        for (outgoing in listOfNotNull(snapshot.previous, snapshot.current, snapshot.next)) {
+            if (outgoing.pageNumber !in wanted || outgoing.pageNumber == incoming.pageNumber ||
+                outgoing.layoutKey != incoming.layoutKey || outgoing.bitmap.isRecycled ||
+                outgoing.pageNumber in overviewCache) continue
+            overviewCache[outgoing.pageNumber] = outgoing
+            retained += outgoing
+            diagnostics.record(
+                "overview_page_transferred",
+                "page=${outgoing.pageNumber} from=repository",
+            )
+        }
+        return retained
     }
 
     /** Continue a held volume-key turn once asynchronous edge preparation catches up. */
@@ -718,11 +947,16 @@ class BitmapReaderEngine(
         styleRevision = styleRevision
     )
 
-    private fun acquireBitmapBuffer(width: Int, height: Int): BitmapPool.Buffer? = try {
-        bitmapPool.acquire(width, height).also { buffer ->
+    private fun acquireBitmapBuffer(
+        width: Int,
+        height: Int,
+        config: Bitmap.Config,
+    ): BitmapPool.Buffer? = try {
+        bitmapPool.acquire(width, height, config).also { buffer ->
             diagnostics.record(
                 "bitmap_acquired",
-                "size=${width}x$height reused=${buffer.reused} poolRemaining=${bitmapPool.retainedCount}",
+                "size=${width}x$height config=$config reused=${buffer.reused} " +
+                    "poolRemaining=${bitmapPool.retainedCount}",
             )
         }
     } catch (_: OutOfMemoryError) {
@@ -730,7 +964,7 @@ class BitmapReaderEngine(
         bitmapPool.clear()
         if (state != ReaderState.Turning) repository.trimToCurrent()
         try {
-            bitmapPool.acquire(width, height).also { buffer ->
+            bitmapPool.acquire(width, height, config).also { buffer ->
                 diagnostics.record(
                     "bitmap_acquired",
                     "size=${width}x$height reused=${buffer.reused} afterRetry=true",
@@ -740,6 +974,50 @@ class BitmapReaderEngine(
             diagnostics.record("bitmap_allocation_failed", "size=${width}x$height")
             null
         }
+    }
+
+    /**
+     * A View display list may retain the preceding bitmap for the current frame.
+     * Delay returning it to the mutable pool until two traversal boundaries have passed.
+     */
+    private fun releaseAfterDisplayHandoff(page: RenderedPage) {
+        compositor.postOnAnimation {
+            compositor.postOnAnimation {
+                if (!destroyed) bitmapPool.release(page.bitmap)
+            }
+        }
+    }
+
+    private fun cancelReplacementForLayoutReflow() {
+        if (!replacementLoading) return
+        replacementLoading = false
+        val promoted = promotedOverviewPage
+        promotedOverviewPage = null
+        promotionStartedAtNanos = 0L
+        promotionTargetPage = null
+        repository.snapshot().current?.let(compositor::show)
+        promoted?.let(::releaseAfterDisplayHandoff)
+    }
+
+    /** Restore the repository-backed page and release any preview owned by a failed replacement. */
+    private fun failCurrentRender(message: String) {
+        val wasReplacement = replacementLoading || promotedOverviewPage != null
+        replacementLoading = false
+        compositor.setTargetLoading(false)
+        if (wasReplacement) {
+            val promoted = promotedOverviewPage
+            promotedOverviewPage = null
+            promotionStartedAtNanos = 0L
+            promotionTargetPage = null
+            repository.snapshot().current?.let { current ->
+                compositor.show(current)
+                publishLocation(current)
+            }
+            promoted?.let(::releaseAfterDisplayHandoff)
+        }
+        state = ReaderState.Idle
+        listener.onError(message)
+        pendingSeekPage?.let(::requestReplacement)
     }
 
     @Suppress("DEPRECATION")
@@ -785,6 +1063,8 @@ class BitmapReaderEngine(
         applicationContext.unregisterComponentCallbacks(memoryCallbacks)
         state = ReaderState.Closed
         curlView.dispose()
+        promotedOverviewPage?.bitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
+        promotedOverviewPage = null
         repository.clear()
         clearOverviewCache()
         bitmapPool.clear()
@@ -808,6 +1088,9 @@ class BitmapReaderEngine(
             return OffscreenPageWebView(workerContext).apply {
                 setBackgroundColor(pageColor)
                 settings.javaScriptEnabled = true
+                // Pagination charts and stable EPUB locations are persisted by
+                // reader-cache.ts in this fixed asset origin's localStorage.
+                settings.domStorageEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 isFocusable = false
@@ -885,6 +1168,9 @@ class BitmapReaderEngine(
             active?.let { it.kind == RequestKind.PAGE && it.page == page } == true ||
                 requests.any { it.kind == RequestKind.PAGE && it.page == page }
 
+        fun overviewRequestCount(): Int =
+            (if (active?.slot == Slot.OVERVIEW) 1 else 0) + requests.count { it.slot == Slot.OVERVIEW }
+
         fun retainOverviewRequests(range: IntRange) {
             requests.removeAll { it.slot == Slot.OVERVIEW && it.page !in range }
         }
@@ -903,10 +1189,26 @@ class BitmapReaderEngine(
             drain()
         }
 
+        fun requestHref(sourceSection: Int, href: String, generation: Int, slot: Slot) {
+            requests.addLast(
+                Request(
+                    ++requestSequence,
+                    generation,
+                    0,
+                    slot,
+                    RequestKind.HREF,
+                    sourceSection = sourceSection,
+                    href = href,
+                )
+            )
+            drain()
+        }
+
         fun drain() {
             if (!ready || active != null || destroyed) return
             val request = requests.removeFirstOrNull() ?: return
             active = request
+            request.startedAtNanos = System.nanoTime()
             diagnostics.record(
                 "request_started",
                 "worker=$name request=${request.id} kind=${request.kind} slot=${request.slot} " +
@@ -922,6 +1224,8 @@ class BitmapReaderEngine(
                 }
                 RequestKind.LOCATION -> "prepareBitmapLocation(" +
                     "${JSONObject.quote(request.locator!!.value)}, ${request.id}, ${request.generation})"
+                RequestKind.HREF -> "prepareBitmapHref(${request.sourceSection}, " +
+                    "${JSONObject.quote(request.href)}, ${request.id}, ${request.generation})"
             }
             evaluate(call)
         }
@@ -969,9 +1273,15 @@ class BitmapReaderEngine(
         fun onReaderSettled() = dispatch {
             if (state == ReaderState.Reflowing && worker === primary && worker.active == null &&
                 worker.requests.isEmpty()) {
-                val location = repository.snapshot().current?.start
-                if (location == null) requestCurrent(worker, Slot.CURRENT)
-                else worker.requestLocation(location, generation, Slot.CURRENT)
+                val pending = pendingSeekPage
+                if (pending != null) {
+                    pendingSeekPage = null
+                    beginReplacement(pending)
+                } else {
+                    val location = repository.snapshot().current?.start
+                    if (location == null) requestCurrent(worker, Slot.CURRENT)
+                    else worker.requestLocation(location, generation, Slot.CURRENT)
+                }
             }
         }
 
@@ -996,8 +1306,7 @@ class BitmapReaderEngine(
             if (request == null || request.id != requestId || request.generation != resultGeneration) return@dispatch
             worker.complete(request)
             if (request.slot == Slot.CURRENT) {
-                compositor.setTargetLoading(false)
-                listener.onError(message)
+                failCurrentRender(message)
             }
             else {
                 val direction = request.direction
@@ -1042,16 +1351,22 @@ class BitmapReaderEngine(
         val direction: TurnDirection? = null,
         val anchor: PageId? = null,
         val locator: BookLocation? = null,
-        var paintAttempts: Int = 0,
+        val sourceSection: Int? = null,
+        val href: String? = null,
         val queuedAtNanos: Long = System.nanoTime(),
+        var startedAtNanos: Long = 0L,
+        var preparedAtNanos: Long = 0L,
+        var visualStateStartedAtNanos: Long = 0L,
     )
 
     private enum class Slot { PREVIOUS, CURRENT, NEXT, OVERVIEW }
-    private enum class RequestKind { CURRENT, PAGE, ADJACENT, LOCATION }
+    private enum class RequestKind { CURRENT, PAGE, ADJACENT, LOCATION, HREF }
 
     private companion object {
-        const val MAX_PAINT_RETRIES = 3
+        const val MAX_OVERVIEW_REQUESTS = 3
         const val OVERVIEW_CACHE_RADIUS = 5
+        const val OVERVIEW_LINEAR_SCALE = .5f
+        const val OVERVIEW_MAX_DIMENSION_PX = 1024
         const val RENDERER_FATAL_EXIT_CODE = 10
         const val LOG_TAG = "BitmapReader"
         const val RENDERER_URL =

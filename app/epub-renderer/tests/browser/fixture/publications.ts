@@ -11,7 +11,7 @@ export const defaultStyle: ReadingStyle = {
 };
 
 export type PublisherAlignment = 'none' | 'body-right' | 'body-left-important' | 'html-center';
-export type ResourceFixture = 'large-image' | 'delayed-font';
+export type ResourceFixture = 'large-image' | 'delayed-font' | 'style-csp';
 
 /** Supply already-loaded chapter markup; EPUB archive parsing is outside these layout tests. */
 export function prosePublication(
@@ -55,11 +55,16 @@ function resourceChapter(resource: ResourceFixture): string {
     image.src = '/delayed-large-image.png';
     image.alt = 'Delayed large illustration';
     chapter.body.append(image);
-  } else {
+  } else if (resource === 'delayed-font') {
     const style = chapter.createElement('style');
     style.textContent = '@font-face { font-family: delayed; src: url("/delayed-font.woff2"); } ' +
       'body { font-family: delayed !important; }';
     chapter.head.append(style);
+  } else {
+    const policy = chapter.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'none'";
+    chapter.head.append(policy);
   }
   chapter.body.append(...Array.from({ length: 20 }, (_, index) => {
     const paragraph = chapter.createElement('p');
@@ -101,7 +106,14 @@ export class LargePublication implements Publication {
   public async render(_frame: HTMLIFrameElement, location: PublicationLocation): Promise<RenderedPage> {
     const page = typeof location.page === 'number' ? location.page : 0;
     await this.gates.get(page + 1)?.wait;
-    return { section: 0, page, pageCount: 1001, locator: `page-${page}`, progress: page / 1000 };
+    return {
+      section: 0,
+      page,
+      pageCount: 1001,
+      locator: `page-${page}`,
+      progress: page / 1000,
+      semantics: { actions: [] },
+    };
   }
 
   public pagePosition(page: RenderedPage): { current: number; total: number } {

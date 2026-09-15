@@ -331,6 +331,25 @@ export async function prepareBitmapLocation(
   }
 }
 
+export async function prepareBitmapHref(
+  sourceSection: number,
+  href: string,
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareBitmapHref(sourceSection, href);
+    if (!page || !activePublication) throw new Error('EPUB link target is unavailable');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
 function publishBitmapPage(
   page: import('./reader-viewport').RenderedPage,
   requestId: number,
@@ -350,6 +369,7 @@ function publishBitmapPage(
       top: 0,
       width: Math.max(1, Math.round(window.innerWidth)),
       height: Math.max(1, Math.round(window.innerHeight)),
+      semantics: page.semantics,
     }),
   );
 }

@@ -25,6 +25,7 @@ import {
   prepareCurrentBitmapPage,
   prepareAdjacentBitmapPage,
   prepareBitmapLocation,
+  prepareBitmapHref,
 } from './reader';
 
 declare global {
@@ -55,6 +56,7 @@ declare global {
       prepareCurrentBitmapPage: typeof prepareCurrentBitmapPage;
       prepareAdjacentBitmapPage: typeof prepareAdjacentBitmapPage;
       prepareBitmapLocation: typeof prepareBitmapLocation;
+      prepareBitmapHref: typeof prepareBitmapHref;
     };
   }
 }
@@ -82,6 +84,7 @@ window.HeliumEpub = {
   prepareCurrentBitmapPage,
   prepareAdjacentBitmapPage,
   prepareBitmapLocation,
+  prepareBitmapHref,
   closeBook,
 };
 

@@ -13,15 +13,20 @@ class BitmapPool(private val maxRetained: Int = 2) {
 
     private val available = ArrayDeque<Buffer>()
 
-    fun acquire(width: Int, height: Int): Buffer {
+    fun acquire(
+        width: Int,
+        height: Int,
+        config: Bitmap.Config = Bitmap.Config.ARGB_8888,
+    ): Buffer {
         val reusable = available.firstOrNull {
-            !it.bitmap.isRecycled && it.bitmap.width == width && it.bitmap.height == height
+            !it.bitmap.isRecycled && it.bitmap.width == width && it.bitmap.height == height &&
+                it.bitmap.config == config
         }
         if (reusable != null) {
             available.remove(reusable)
             return Buffer(reusable.bitmap, reusable.canvas, reused = true)
         }
-        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).let {
+        return Bitmap.createBitmap(width, height, config).let {
             Buffer(it, Canvas(it), reused = false)
         }
     }

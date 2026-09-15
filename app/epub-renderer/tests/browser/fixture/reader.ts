@@ -101,6 +101,12 @@ const readerTest = {
       return positions;
     } finally { frame.remove(); }
   },
+  stylePolicy() {
+    const frame = viewer.querySelector<HTMLIFrameElement>('iframe');
+    return frame?.contentDocument?.querySelector<HTMLMetaElement>(
+      'meta[http-equiv="Content-Security-Policy"]',
+    )?.content ?? '';
+  },
   destroy() { viewport?.destroy(); publication?.destroy(); },
 };
 

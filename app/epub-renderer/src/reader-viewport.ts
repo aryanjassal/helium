@@ -7,12 +7,27 @@ export type PublicationLocation = {
   page?: number | 'last';
   cfi?: string;
 };
+export type PageActionRegion = {
+  type: 'internal-link' | 'external-link';
+  target: string;
+  sourceSection: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
+export type PageSemantics = {
+  actions: PageActionRegion[];
+  // Text semantics will add ordered grapheme geometry here without changing
+  // the bitmap or action-region contracts.
+};
 export type RenderedPage = {
   section: number;
   page: number;
   pageCount: number;
   locator: string;
   progress: number;
+  semantics: PageSemantics;
 };
 
 export type ReaderAction = 'forward' | 'backward' | 'toggle-controls';
@@ -36,6 +51,11 @@ export interface Publication {
   locationForPage(number: number): PublicationLocation;
   render(frame: HTMLIFrameElement, location: PublicationLocation, size: ViewportSize, input: ReaderInput): Promise<RenderedPage>;
   adjacent?(page: RenderedPage, direction: TurnDirection): PublicationLocation | null;
+  resolveHref?(
+    sourceSection: number,
+    href: string,
+    size: ViewportSize,
+  ): Promise<PublicationLocation | null>;
   observePagination?(listener: () => void): () => void;
   paginationComplete?(): boolean;
   startPagination?(size: ViewportSize): void;
@@ -178,6 +198,20 @@ export class ReaderViewport {
     this.track.style.transform = 'none';
     await nextPaint();
     return page;
+  }
+
+  /** Resolve an EPUB-local link and render the page containing its target. */
+  public async prepareBitmapHref(
+    sourceSection: number,
+    href: string,
+  ): Promise<RenderedPage | null> {
+    if (this.state !== 'ready' || this.inputActive) return null;
+    const location = await this.publication.resolveHref?.(
+      sourceSection,
+      href,
+      this.size,
+    );
+    return location ? this.prepareBitmapLocation(location) : null;
   }
 
   /** Commit a curl only after the native overlay has reached its final frame. */

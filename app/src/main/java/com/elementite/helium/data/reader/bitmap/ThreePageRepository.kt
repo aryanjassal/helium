@@ -10,8 +10,8 @@ class ThreePageRepository<T : Any>(private val release: (T) -> Unit = {}) {
 
     fun snapshot(): Snapshot<T> = Snapshot(previous, current, next)
 
-    fun reset(page: T) {
-        releaseDistinct(previous, current, next, except = page)
+    fun reset(page: T, retain: (T) -> Boolean = { false }) {
+        releaseDistinct(previous, current, next, except = page, retain = retain)
         previous = null
         current = page
         next = null
@@ -58,9 +58,13 @@ class ThreePageRepository<T : Any>(private val release: (T) -> Unit = {}) {
         assign(replacement)
     }
 
-    private fun releaseDistinct(vararg values: T?, except: T? = null) {
+    private fun releaseDistinct(
+        vararg values: T?,
+        except: T? = null,
+        retain: (T) -> Boolean = { false },
+    ) {
         values.filterNotNull().distinctBy(System::identityHashCode).forEach {
-            if (it !== except) release(it)
+            if (it !== except && !retain(it)) release(it)
         }
     }
 }

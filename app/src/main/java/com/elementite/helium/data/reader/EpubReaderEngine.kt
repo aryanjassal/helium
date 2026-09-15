@@ -99,6 +99,7 @@ class EpubReaderEngine(
     private fun createWebView(context: Context, staging: Boolean): WebView = WebView(context).apply {
         setBackgroundColor(pageColor)
         settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         addJavascriptInterface(ReaderBridge(staging), "HeliumReader")

@@ -20,6 +20,21 @@ class ThreePageRepositoryTest {
     }
 
     @Test
+    fun `reset can transfer selected outgoing page without releasing it`() {
+        val page9 = Any()
+        val page10 = Any()
+        val released = mutableListOf<Any>()
+        val repository = ThreePageRepository<Any>(released::add)
+        repository.reset(page9)
+        repository.putNext(page10)
+
+        repository.reset(page10) { it === page9 }
+
+        assertEquals(ThreePageRepository.Snapshot(null, page10, null), repository.snapshot())
+        assertEquals(emptyList<Any>(), released)
+    }
+
+    @Test
     fun `forward advance rotates existing objects and releases old previous`() {
         val released = mutableListOf<String>()
         val pages = ThreePageRepository<String>(released::add)
