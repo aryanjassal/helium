@@ -1,23 +1,22 @@
-import type { HeliumAndroidBridge, HeliumReaderBridge } from './types';
+import type { HeliumAndroidBridge, HeliumReaderBridge } from './bridge/types';
 
-import { parseCoverForAndroid, parseCoverFromUrl } from './cover';
+import { parseCoverForAndroid, parseCoverFromUrl } from './epub/cover';
 import {
   parseMetadata,
   parseMetadataForAndroid,
   parseMetadataFromUrl,
-} from './metadata';
+} from './epub/metadata';
 import {
   closeBook,
-  nextPage,
   openBook,
-  previousPage,
   resizeReader,
-  setVolumeDirection,
-  setOverview,
   setReadingStyle,
-  seekPage,
-  scrubPage,
-} from './reader';
+  prepareBitmapPage,
+  prepareCurrentBitmapPage,
+  prepareAdjacentBitmapPage,
+  prepareBitmapLocation,
+  prepareBitmapHref,
+} from './runtime/reader';
 
 declare global {
   interface Window {
@@ -30,15 +29,14 @@ declare global {
       parseCoverFromUrl: typeof parseCoverFromUrl;
       parseCoverForAndroid: typeof parseCoverForAndroid;
       openBook: typeof openBook;
-      nextPage: typeof nextPage;
-      previousPage: typeof previousPage;
       resizeReader: typeof resizeReader;
-      setVolumeDirection: typeof setVolumeDirection;
       closeBook: typeof closeBook;
-      setOverview: typeof setOverview;
       setReadingStyle: typeof setReadingStyle;
-      seekPage: typeof seekPage;
-      scrubPage: typeof scrubPage;
+      prepareBitmapPage: typeof prepareBitmapPage;
+      prepareCurrentBitmapPage: typeof prepareCurrentBitmapPage;
+      prepareAdjacentBitmapPage: typeof prepareAdjacentBitmapPage;
+      prepareBitmapLocation: typeof prepareBitmapLocation;
+      prepareBitmapHref: typeof prepareBitmapHref;
     };
   }
 }
@@ -50,14 +48,13 @@ window.HeliumEpub = {
   parseCoverFromUrl,
   parseCoverForAndroid,
   openBook,
-  nextPage,
-  previousPage,
   resizeReader,
-  setVolumeDirection,
-  setOverview,
   setReadingStyle,
-  seekPage,
-  scrubPage,
+  prepareBitmapPage,
+  prepareCurrentBitmapPage,
+  prepareAdjacentBitmapPage,
+  prepareBitmapLocation,
+  prepareBitmapHref,
   closeBook,
 };
 

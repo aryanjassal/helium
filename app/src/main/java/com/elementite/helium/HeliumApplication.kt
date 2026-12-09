@@ -5,6 +5,7 @@ import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.elementite.helium.data.UserPreferencesRepository
 import com.elementite.helium.data.local.MIGRATION_4_5
+import com.elementite.helium.data.local.MIGRATION_5_6
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +22,7 @@ class HeliumApplication : Application() {
             name = "helium.db"
         )
             .setDriver(AndroidSQLiteDriver())
-            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             // Version 1 contained only temporary sample data and is incompatible
             // with the normalized library schema introduced in version 2.
             .fallbackToDestructiveMigrationFrom(true, 1)

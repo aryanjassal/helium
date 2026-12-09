@@ -17,8 +17,9 @@ export interface HeliumAndroidBridge {
 
 export interface HeliumReaderBridge {
   onBookReady(): void;
-  onPagination(current: number, total: number): void;
-  onRelocated(locator: string, progress: number): void;
-  onToggleControls(): void;
   onReaderError(code: string, message: string): void;
+  onReaderSettled?(): void;
+  onBitmapPageReady?(requestId: number, generation: number, pageJson: string): void;
+  onBitmapPageError?(requestId: number, generation: number, message: string): void;
+  onBitmapPaginationComplete?(): void;
 }

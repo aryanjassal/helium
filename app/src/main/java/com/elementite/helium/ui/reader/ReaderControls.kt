@@ -1,8 +1,8 @@
 package com.elementite.helium.ui.reader
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -29,19 +29,42 @@ internal fun ReaderControls(
     onSeek: (Int) -> Unit,
     onScrub: (Float, Boolean) -> Unit
 ) {
-    AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
-        Box(Modifier.fillMaxSize()) {
-            Surface(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-                Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically(initialOffsetY = { -it }),
+            exit = slideOutVertically(targetOffsetY = { -it }),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Row(
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(8.dp), verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = {}) { Icon(Icons.Default.Search, "Search book") }
-                    IconButton(onClick = onSettings, modifier = Modifier.semantics { contentDescription = "Visual settings" }) {
+                    IconButton(
+                        onClick = onSettings,
+                        modifier = Modifier.semantics { contentDescription = "Visual settings" }) {
                         Text("Aa", style = MaterialTheme.typography.headlineSmall)
                     }
                 }
             }
-            Surface(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
+        }
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it }),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface
+            ) {
                 var seeking by remember(totalPages) { mutableStateOf<Float?>(null) }
                 var pendingPage by remember(totalPages) { mutableStateOf<Int?>(null) }
                 val interactions = remember { MutableInteractionSource() }
@@ -75,7 +98,9 @@ internal fun ReaderControls(
                         interactionSource = interactions,
                         onValueChange = {
                             seeking = it
-                            if (dragging) { scrubbed = true; onScrub(it, false) }
+                            if (dragging) {
+                                scrubbed = true; onScrub(it, false)
+                            }
                         },
                         onValueChangeFinished = ::finishSeek,
                         modifier = Modifier.weight(1f).semantics { contentDescription = "Book page" }

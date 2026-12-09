@@ -1,8 +1,8 @@
 import type { Book } from '@likecoin/epub-ts';
-import type { ReadingStyle } from '../../../src/epub-publication';
-import type { Publication, PublicationLocation, RenderedPage } from '../../../src/reader-viewport';
+import type { ReadingStyle } from '../../../src/publication/reading-style';
+import type { Publication, PublicationLocation, RenderedPage } from '../../../src/viewport/reader-viewport';
 
-import { EpubPublication } from '../../../src/epub-publication';
+import { EpubPublication } from '../../../src/publication/epub-publication';
 import alignmentHtml from './alignment.html?raw';
 
 export const defaultStyle: ReadingStyle = {
@@ -11,13 +11,25 @@ export const defaultStyle: ReadingStyle = {
 };
 
 export type PublisherAlignment = 'none' | 'body-right' | 'body-left-important' | 'html-center';
+export type ResourceFixture = 'large-image' | 'delayed-font' | 'style-csp';
 
 /** Supply already-loaded chapter markup; EPUB archive parsing is outside these layout tests. */
-export function prosePublication(style: ReadingStyle, alignment?: PublisherAlignment): EpubPublication {
-  const markup = alignment === undefined ? [140, 90, 110].map(paragraphs) : [alignmentChapter(alignment)];
+export function prosePublication(
+  style: ReadingStyle,
+  alignment?: PublisherAlignment,
+  cacheKey?: string,
+  backgroundGate?: Promise<void>,
+  resourceFixture?: ResourceFixture,
+): EpubPublication {
+  const markup = resourceFixture
+    ? [resourceChapter(resourceFixture)]
+    : alignment === undefined ? [140, 90, 110].map(paragraphs) : [alignmentChapter(alignment)];
   const chapters = markup.map((html, index) => ({
     cfiBase: `/6/${(index + 1) * 2}`,
-    render: async () => html,
+    render: async () => {
+      if (index > 0) await backgroundGate;
+      return html;
+    },
   }));
   // This fixture implements the small loaded-book contract consumed by EpubPublication.
   const book = {
@@ -25,9 +37,41 @@ export function prosePublication(style: ReadingStyle, alignment?: PublisherAlign
     load() {},
     locations: { percentageFromCfi: () => 0.5 },
   } as unknown as Book;
-  const publication = new EpubPublication(book, style.background, style.foreground, '#bb99ff');
+  const publication = new EpubPublication(
+    book,
+    style.background,
+    style.foreground,
+    '#bb99ff',
+    cacheKey,
+  );
   publication.setStyle(style);
   return publication;
+}
+
+function resourceChapter(resource: ResourceFixture): string {
+  const chapter = document.implementation.createHTMLDocument('Resource readiness fixture');
+  if (resource === 'large-image') {
+    const image = chapter.createElement('img');
+    image.src = '/delayed-large-image.png';
+    image.alt = 'Delayed large illustration';
+    chapter.body.append(image);
+  } else if (resource === 'delayed-font') {
+    const style = chapter.createElement('style');
+    style.textContent = '@font-face { font-family: delayed; src: url("/delayed-font.woff2"); } ' +
+      'body { font-family: delayed !important; }';
+    chapter.head.append(style);
+  } else {
+    const policy = chapter.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'none'";
+    chapter.head.append(policy);
+  }
+  chapter.body.append(...Array.from({ length: 20 }, (_, index) => {
+    const paragraph = chapter.createElement('p');
+    paragraph.textContent = `Resource paragraph ${index + 1}. Layout must wait until its assets settle.`;
+    return paragraph;
+  }));
+  return chapter.documentElement.outerHTML;
 }
 
 function paragraphs(count: number): string {
@@ -62,7 +106,14 @@ export class LargePublication implements Publication {
   public async render(_frame: HTMLIFrameElement, location: PublicationLocation): Promise<RenderedPage> {
     const page = typeof location.page === 'number' ? location.page : 0;
     await this.gates.get(page + 1)?.wait;
-    return { section: 0, page, pageCount: 1001, locator: `page-${page}`, progress: page / 1000 };
+    return {
+      section: 0,
+      page,
+      pageCount: 1001,
+      locator: `page-${page}`,
+      progress: page / 1000,
+      semantics: { actions: [] },
+    };
   }
 
   public pagePosition(page: RenderedPage): { current: number; total: number } {

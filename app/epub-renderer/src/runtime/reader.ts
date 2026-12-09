@@ -1,12 +1,13 @@
-import type { ReadingStyle } from './epub-publication';
+import type { ReadingStyle } from '../publication/reading-style';
 import type { Book } from '@likecoin/epub-ts';
-import type { PublicationLocation, ViewportSize } from './reader-viewport';
+import type { PublicationLocation, RenderedPage, ViewportSize } from '../viewport/reader-viewport';
 
 import ePub, { EpubCFI } from '@likecoin/epub-ts';
-import { debugLog } from './debug';
-import { errorCode } from './errors';
-import { EpubPublication } from './epub-publication';
-import { ReaderViewport } from './reader-viewport';
+import { debugLog } from '../shared/debug';
+import { errorCode } from '../shared/errors';
+import { EpubPublication } from '../publication/epub-publication';
+import { ReaderViewport } from '../viewport/reader-viewport';
+import { loadLocations, saveLocations } from './reader-cache';
 
 // Default theme colours used when the native side does not pass its own.
 // Kept here (rather than as defaults on `openBook`) so the defaults are
@@ -34,10 +35,9 @@ let currentBackground = DEFAULT_TEXT_COLOR;
 /**
  * Loads an EPUB into a browser-based reader.
  *
- * Measures the current viewport, downloads and opens the EPUB, generates
- * navigation locations, and wires the {@link ReaderViewport} to the viewer
- * element. Any failure is swallowed and reported through the native bridge via
- * {@link onReaderError}; this function never throws.
+ * Measures the current viewport, downloads and opens the EPUB, and wires the
+ * requested chapter to the {@link ReaderViewport}. Whole-book pagination and
+ * navigation locations continue in the background after the reader is ready.
  */
 export async function openBook(
   url: string,
@@ -46,6 +46,9 @@ export async function openBook(
   foreground: string = DEFAULT_FOREGROUND_COLOR,
   accent: string = DEFAULT_ACCENT_COLOR,
   style?: ReadingStyle,
+  cacheKey?: string,
+  initialProgress = 0,
+  backgroundPagination = true,
 ): Promise<void> {
   closeBook();
   const generation = openGeneration;
@@ -58,12 +61,19 @@ export async function openBook(
     if (generation !== openGeneration) { book.destroy(); return; }
     activeBook = book;
 
-    // Await the book's lifecycle promises so the book is fully open, its
-    // replacements have been applied, and navigation locations have been
-    // generated before the viewport tries to render anything.
+    // Opening and resource replacement are required by section rendering.
+    // Whole-book pagination and location generation must not block first paint.
     await book.opened;
     await book.replacementsReady;
-    await book.locations.generate(1000);
+    const cachedLocations = loadLocations(cacheKey);
+    let locationsReady = false;
+    if (cachedLocations) {
+      try {
+        book.locations.load(cachedLocations);
+        locationsReady = true;
+      }
+      catch { /* A stale cache is replaced by background generation below. */ }
+    }
 
     if (generation !== openGeneration) return;
     const publication = new EpubPublication(
@@ -71,13 +81,24 @@ export async function openBook(
       background,
       foreground,
       accent,
+      cacheKey,
+      initialProgress,
     );
     if (style) publication.setStyle(style);
     activePublication = publication;
-    readerViewport = new ReaderViewport(requireViewer(), size, publication);
+    readerViewport = new ReaderViewport(
+      requireViewer(),
+      size,
+      publication,
+      backgroundPagination,
+    );
     await readerViewport.open(parseLocator(locator));
 
-    if (generation === openGeneration) window.HeliumReader?.onBookReady();
+    if (generation === openGeneration) {
+      window.HeliumReader?.onBookReady();
+      if (backgroundPagination && !locationsReady)
+        scheduleLocationGeneration(book, cacheKey, generation);
+    }
   } catch (error) {
     if (generation !== openGeneration) return;
     debugLog(
@@ -86,6 +107,22 @@ export async function openBook(
     );
     reportReaderError(error);
   }
+}
+
+/** Generate the stable progress map only after the first page has been shown. */
+function scheduleLocationGeneration(
+  book: Book,
+  cacheKey: string | undefined,
+  generation: number,
+): void {
+  const generate = (): void => {
+    if (generation !== openGeneration) return;
+    void book.locations.generate(1000).then(() => {
+      if (generation === openGeneration) saveLocations(cacheKey, book.locations.save());
+    }).catch(error => debugLog('locations-cache-error', String(error)));
+  };
+  if ('requestIdleCallback' in window) window.requestIdleCallback(generate, { timeout: 1000 });
+  else globalThis.setTimeout(generate, 0);
 }
 
 /**
@@ -160,26 +197,123 @@ function isSuccessfulArrayBufferResponse(
 /**
  * Turns the next page in the current book, if one is open. No-op otherwise.
  */
-export async function nextPage(): Promise<void> {
-  await readerViewport?.next();
+/** Prepare one viewport-local page and return its immutable publication identity. */
+export async function prepareBitmapPage(
+  pageNumber: number,
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareSnapshotPage(pageNumber);
+    if (!page || !activePublication) throw new Error('Bitmap worker is not ready');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
 }
 
-/**
- * Turns to the previous page in the current book, if one is open. No-op
- * otherwise.
- */
-export async function previousPage(): Promise<void> {
-  await readerViewport?.previous();
+export async function prepareCurrentBitmapPage(
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareCurrentBitmapPage();
+    if (!page || !activePublication) throw new Error('Bitmap worker is not ready');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
 }
 
-/**
- * Sets the held playback direction for audio, or clears it when `null` is
- * passed. No-op when no book is open.
- */
-export function setVolumeDirection(
-  direction: 'forward' | 'backward' | null,
+export async function prepareAdjacentBitmapPage(
+  anchorLocator: string,
+  direction: 'forward' | 'backward',
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareAdjacentBitmapPage(
+      parseLocator(anchorLocator),
+      direction,
+    );
+    if (!page || !activePublication) throw new Error('Adjacent bitmap page is unavailable');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+export async function prepareBitmapLocation(
+  locator: string,
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareBitmapLocation(parseLocator(locator));
+    if (!page || !activePublication) throw new Error('Bitmap location is unavailable');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+export async function prepareBitmapHref(
+  sourceSection: number,
+  href: string,
+  requestId: number,
+  generation: number,
+): Promise<void> {
+  try {
+    const page = await readerViewport?.prepareBitmapHref(sourceSection, href);
+    if (!page || !activePublication) throw new Error('EPUB link target is unavailable');
+    publishBitmapPage(page, requestId, generation);
+  } catch (error) {
+    window.HeliumReader?.onBitmapPageError?.(
+      requestId,
+      generation,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+function publishBitmapPage(
+  page: RenderedPage,
+  requestId: number,
+  generation: number,
 ): void {
-  readerViewport?.setHeldDirection(direction);
+  if (!activePublication) throw new Error('Bitmap publication is not ready');
+  const position = activePublication.pagePosition(page);
+  window.HeliumReader?.onBitmapPageReady?.(
+    requestId,
+    generation,
+    JSON.stringify({
+      pageNumber: position.current,
+      totalPages: position.total,
+      locator: page.locator,
+      progress: page.progress,
+      left: 0,
+      top: 0,
+      width: Math.max(1, Math.round(window.innerWidth)),
+      height: Math.max(1, Math.round(window.innerHeight)),
+      semantics: page.semantics,
+    }),
+  );
 }
 
 /**
@@ -260,11 +394,6 @@ function reportReaderError(error: unknown): void {
   );
 }
 
-/** Overview is a transform of the real pages, so opening controls never repaginates. */
-export function setOverview(visible: boolean): void {
-  requireViewer().classList.toggle('reader-overview', visible);
-}
-
 export function setReadingStyle(style: ReadingStyle): void {
   const key = JSON.stringify(style);
   if (requestedStyle === key) return;
@@ -274,13 +403,4 @@ export function setReadingStyle(style: ReadingStyle): void {
     currentBackground = style.background;
     document.documentElement.style.setProperty('--reader-background', currentBackground);
   });
-}
-
-export function seekPage(page: number): void {
-  if (!Number.isFinite(page)) return;
-  readerViewport?.goTo(() => activePublication!.locationForPage(page));
-}
-
-export function scrubPage(page: number, finished = false): void {
-  readerViewport?.scrubTo(page, finished);
 }
