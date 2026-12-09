@@ -6,6 +6,12 @@ extraction with `epub-ts`, and local catalog storage with Room.
 
 The reader, statistics, and settings experiences are still under development.
 
+<p align="center">
+  <img src="assets/image1.jpg" alt="Helium Home screen showing Continue reading progress and New additions" width="240">
+  <br>
+  <em>Pick up a book from Continue reading or browse new additions.</em>
+</p>
+
 ## Requirements
 
 - Android Studio with the Android SDK configured
@@ -124,12 +130,27 @@ Build and run the existing local checks:
 ## Trying EPUB import
 
 1. Open the **Library** tab.
-2. Select the plus icon in the search bar.
+2. Tap the floating plus button.
 3. Choose one or more `.epub` files from Android's document picker.
 4. Confirm that each book appears with its embedded title, author and cover where available.
 
 Helium currently keeps references to user-owned documents through Android's Storage Access
 Framework. Do not move or delete a selected file if you want the app to continue accessing it.
+
+<table>
+  <tr>
+    <th>All books</th>
+    <th>Series</th>
+  </tr>
+  <tr>
+    <td><img src="assets/image2.jpg" alt="Library book list with covers, authors, sorting, layout, and status filter controls" height="440"></td>
+    <td><img src="assets/image3.jpg" alt="Library Series tab showing a Sherlock Holmes collection containing five books" height="440"></td>
+  </tr>
+  <tr>
+    <td>Browse books by title and author, with sorting and status filters.</td>
+    <td>Browse series grouped together in the library.</td>
+  </tr>
+</table>
 
 ## Project layout
 
@@ -150,6 +171,21 @@ viewport changes. While counting, the slider is disabled. Aa opens appearance
 settings and the Slide animation tab. Appearance and brightness preferences are saved globally in `user_preferences` and loaded
 before every book opens, including after restarting the app. Search, book navigation,
 and the visual settings overflow menu are placeholders.
+
+<table>
+  <tr>
+    <th>Page overview</th>
+    <th>Appearance</th>
+  </tr>
+  <tr>
+    <td><img src="assets/image5.jpg" alt="Reader page overview with adjacent page previews and a position slider showing page 68 of 212" height="440"></td>
+    <td><img src="assets/image4.jpg" alt="Reader appearance settings for font family, font size, line spacing, alignment, theme, and brightness" height="440"></td>
+  </tr>
+  <tr>
+    <td>Preview nearby pages and use the slider to move through the book.</td>
+    <td>Adjust typography, reading theme, and brightness from the Aa menu.</td>
+  </tr>
+</table>
 
 The browser suite uses Playwright with real Chromium layout and isolated test fixtures:
 
