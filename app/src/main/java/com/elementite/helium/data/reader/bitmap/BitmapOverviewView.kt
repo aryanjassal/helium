@@ -18,6 +18,9 @@ class BitmapOverviewView(context: Context) : View(context) {
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x35000000 }
     private val spinner = BitmapFactory.decodeResource(resources, R.drawable.progress_72)
     private val clip = Path()
+    private val bounds = RectF()
+    private val shadowBounds = RectF()
+    private val spinnerBounds = RectF()
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val minimumFlingVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val scroller = OverScroller(context)
@@ -116,32 +119,32 @@ class BitmapOverviewView(context: Context) : View(context) {
         val cardWidth = width * .68f
         val cardHeight = height * .68f
         val spacing = cardWidth + width * .06f
-        val top = (height - cardHeight) / 2f
+        val progress = transitionProgress
+        val itemWidth = width + (cardWidth - width) * progress
+        val itemHeight = height + (cardHeight - height) * progress
+        val currentSpacing = width + (spacing - width) * progress
+        val itemTop = (height - itemHeight) / 2f
+        shadow.alpha = (53 * progress).roundToInt()
         var hasVisibleLoader = false
-        val visible = (floor(position).toInt() - 2..floor(position).toInt() + 3)
-            .filter { it in first..last }
-            .sortedBy { it == transitionPage }
-        for (number in visible) {
-            val isTransitionPage = number == transitionPage
-            if (!isTransitionPage && transitionProgress <= 0f) continue
-            // Every card occupies its physical strip position at every scale:
-            // one viewport apart in reading mode, contracted to card spacing
-            // in overview. Neighbors therefore enter from outside the viewport
-            // instead of being stacked underneath the active page.
-            val progress = transitionProgress
-            val itemWidth = width + (cardWidth - width) * progress
-            val itemHeight = height + (cardHeight - height) * progress
-            val currentSpacing = width + (spacing - width) * progress
+        val center = floor(position).toInt()
+        val start = max(first, center - 2)
+        val end = min(last, center + 3)
+        // Draw the transition page last without sorting or allocating a list per frame.
+        for (index in start..end + 1) {
+            val number = if (index > end) {
+                if (transitionPage !in start..end) continue
+                transitionPage
+            } else {
+                if (index == transitionPage || progress <= 0f) continue
+                index
+            }
             val cx = width / 2f + (number - position) * currentSpacing
-            val itemTop = (height - itemHeight) / 2f
-            val bounds = RectF(cx - itemWidth / 2, itemTop, cx + itemWidth / 2, itemTop + itemHeight)
-            shadow.alpha = (53 * transitionProgress).roundToInt()
-            if (transitionProgress > 0f) canvas.drawRoundRect(RectF(bounds).apply {
-                offset(
-                    0f,
-                    8f * transitionProgress
-                )
-            }, 12f * progress, 12f * progress, shadow)
+            bounds.set(cx - itemWidth / 2, itemTop, cx + itemWidth / 2, itemTop + itemHeight)
+            if (progress > 0f) {
+                shadowBounds.set(bounds)
+                shadowBounds.offset(0f, 8f * progress)
+                canvas.drawRoundRect(shadowBounds, 12f * progress, 12f * progress, shadow)
+            }
             paint.alpha = 255
             canvas.save(); clip.reset(); clip.addRoundRect(
                 bounds,
@@ -168,18 +171,19 @@ class BitmapOverviewView(context: Context) : View(context) {
 
     private fun drawSpinner(canvas: Canvas, card: RectF) {
         val s = 32f * resources.displayMetrics.density
-        val bounds =
-            RectF(card.centerX() - s / 2, card.centerY() - s / 2, card.centerX() + s / 2, card.centerY() + s / 2)
-        canvas.save(); canvas.rotate(spinnerAngle, card.centerX(), card.centerY()); canvas.drawBitmap(
-            spinner,
-            null,
-            bounds,
-            paint
-        ); canvas.restore()
+        val x = card.centerX()
+        val y = card.centerY()
+        spinnerBounds.set(x - s / 2, y - s / 2, x + s / 2, y + s / 2)
+        canvas.save()
+        canvas.rotate(spinnerAngle, x, y)
+        canvas.drawBitmap(spinner, null, spinnerBounds, paint)
+        canvas.restore()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (transition?.isRunning == true) return true
+        // Ignore the rest of a gesture whose DOWN occurred during the transition.
+        if (event.actionMasked != MotionEvent.ACTION_DOWN && velocity == null) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downInterruptedMotion = flinging || settling?.isRunning == true
@@ -227,7 +231,7 @@ class BitmapOverviewView(context: Context) : View(context) {
     private fun settleTo(page: Int) {
         cancelSettlement()
         beginMotion()
-        settling = ValueAnimator.ofFloat(position, page.toFloat()).apply {
+        val animator = ValueAnimator.ofFloat(position, page.toFloat()).apply {
             duration = (150 + abs(position - page) * 55).toLong().coerceAtMost(380)
             interpolator = OvershootInterpolator(.65f)
             addUpdateListener {
@@ -251,8 +255,10 @@ class BitmapOverviewView(context: Context) : View(context) {
                         }
                     }
                 }
-            }); start()
+            })
         }
+        settling = animator
+        animator.start()
     }
 
     private fun cancelSettlement() {
@@ -320,7 +326,7 @@ class BitmapOverviewView(context: Context) : View(context) {
         val previous = transition
         transition = null
         previous?.cancel()
-        transition = ValueAnimator.ofFloat(from, to).apply {
+        val animator = ValueAnimator.ofFloat(from, to).apply {
             duration = durationMs
             interpolator = DecelerateInterpolator()
             addUpdateListener { transitionProgress = it.animatedValue as Float; invalidate() }
@@ -329,8 +335,9 @@ class BitmapOverviewView(context: Context) : View(context) {
                     if (transition === animation) finished?.invoke()
                 }
             })
-            start()
         }
+        transition = animator
+        animator.start()
     }
 
     private fun requestVisible() {

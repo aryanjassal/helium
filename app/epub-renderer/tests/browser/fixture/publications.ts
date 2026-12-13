@@ -11,7 +11,7 @@ export const defaultStyle: ReadingStyle = {
 };
 
 export type PublisherAlignment = 'none' | 'body-right' | 'body-left-important' | 'html-center';
-export type ResourceFixture = 'large-image' | 'delayed-font' | 'style-csp';
+export type ResourceFixture = 'large-image' | 'delayed-font' | 'style-csp' | 'strict-style-csp' | 'long-text';
 
 /** Supply already-loaded chapter markup; EPUB archive parsing is outside these layout tests. */
 export function prosePublication(
@@ -50,7 +50,15 @@ export function prosePublication(
 
 function resourceChapter(resource: ResourceFixture): string {
   const chapter = document.implementation.createHTMLDocument('Resource readiness fixture');
-  if (resource === 'large-image') {
+  if (resource === 'long-text') {
+    const heading = chapter.createElement('h1');
+    heading.style.fontSize = '96px';
+    heading.textContent = 'ExtraordinarilyLongPublisherHeading';
+    const link = chapter.createElement('a');
+    link.href = 'https://example.com/a-very-long-unbroken-publication-address';
+    link.textContent = link.href.repeat(3);
+    chapter.body.append(heading, link);
+  } else if (resource === 'large-image') {
     const image = chapter.createElement('img');
     image.src = '/delayed-large-image.png';
     image.alt = 'Delayed large illustration';
@@ -63,7 +71,9 @@ function resourceChapter(resource: ResourceFixture): string {
   } else {
     const policy = chapter.createElement('meta');
     policy.httpEquiv = 'Content-Security-Policy';
-    policy.content = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'none'";
+    policy.content = resource === 'strict-style-csp'
+      ? "default-src 'none'; style-src 'self'; style-src-elem 'none'; script-src 'none'"
+      : "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'none'";
     chapter.head.append(policy);
   }
   chapter.body.append(...Array.from({ length: 20 }, (_, index) => {
@@ -99,13 +109,10 @@ function alignmentChapter(alignment: PublisherAlignment): string {
 
 /** Cheap pages isolate cache/navigation behavior from font, image, and chapter layout cost. */
 export class LargePublication implements Publication {
-  private readonly gates = new Map<number, { wait: Promise<void>; release: () => void }>();
-
   public async prepare(): Promise<void> {}
 
   public async render(_frame: HTMLIFrameElement, location: PublicationLocation): Promise<RenderedPage> {
     const page = typeof location.page === 'number' ? location.page : 0;
-    await this.gates.get(page + 1)?.wait;
     return {
       section: 0,
       page,
@@ -120,27 +127,9 @@ export class LargePublication implements Publication {
     return { current: page.page + 1, total: 1001 };
   }
 
-  public pageNumber(location: PublicationLocation): number {
-    return Number(location.page ?? 0) + 1;
-  }
-
   public locationForPage(number: number): PublicationLocation {
     return { section: 0, page: number - 1 };
   }
 
-  public block(page: number): void {
-    let release!: () => void;
-    const wait = new Promise<void>(resolve => { release = resolve; });
-    this.gates.set(page, { wait, release });
-  }
-
-  public release(page: number): void {
-    this.gates.get(page)?.release();
-    this.gates.delete(page);
-  }
-
-  public destroy(): void {
-    for (const gate of this.gates.values()) gate.release();
-    this.gates.clear();
-  }
+  public destroy(): void {}
 }

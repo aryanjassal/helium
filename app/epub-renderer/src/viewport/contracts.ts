@@ -36,12 +36,12 @@ export type TurnDirection = 'forward' | 'backward';
 export interface Publication {
   prepare(size: ViewportSize, location?: PublicationLocation): Promise<void>;
   pagePosition(page: RenderedPage): { current: number; total: number };
-  pageNumber(location: PublicationLocation): number;
   locationForPage(number: number): PublicationLocation;
   render(frame: HTMLIFrameElement, location: PublicationLocation, size: ViewportSize): Promise<RenderedPage>;
   adjacent?(page: RenderedPage, direction: TurnDirection): PublicationLocation | null;
   resolveHref?(sourceSection: number, href: string, size: ViewportSize): Promise<PublicationLocation | null>;
   observePagination?(listener: () => void): () => void;
   paginationComplete?(): boolean;
+  repaint?(document: Document): void;
   startPagination?(size: ViewportSize): void;
 }

@@ -17,6 +17,7 @@ node_modules/
 app/src/main/assets/epub-renderer
 
 .idea/
+/.agents/
 
 app/epub-renderer/test-results/
 app/epub-renderer/playwright-report/

@@ -1,4 +1,4 @@
-/* Continuous page strip with lightweight shells and a bounded iframe cache. */
+/* Offscreen snapshot surface. Visible navigation belongs to the native reader. */
 html,
 body,
 #viewer {

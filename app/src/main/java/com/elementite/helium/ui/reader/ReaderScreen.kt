@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import com.elementite.helium.data.reader.BitmapReaderEngine
-import com.elementite.helium.data.reader.ReaderEngine
 import com.elementite.helium.data.reader.ReaderEngineListener
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -130,22 +129,19 @@ fun ReaderScreen(
             }
             override fun onError(message: String) = onError(message)
         }
-        val create: (ReaderEngineListener) -> ReaderEngine = { engineListener ->
-            val common = ReaderEngineArguments(
-                context = context,
-                sourceUri = book.sourceUri,
-                contentHash = book.contentHash,
-                locator = book.locator,
-                initialProgress = book.progress,
-                backgroundColor = backgroundColor,
-                foregroundColor = foregroundColor,
-                accentColor = accentColor,
-                overviewBackgroundColor = overviewBackgroundColor,
-                initialStyle = settings.rendererJson()
-            )
-            common.createBitmap(engineListener)
-        }
-        create(listener)
+        BitmapReaderEngine(
+            context = context,
+            sourceUri = book.sourceUri.toUri(),
+            contentHash = book.contentHash,
+            locator = book.locator,
+            initialProgress = book.progress,
+            backgroundColor = backgroundColor,
+            foregroundColor = foregroundColor,
+            accentColor = accentColor,
+            overviewBackgroundColor = overviewBackgroundColor,
+            initialStyle = settings.rendererJson(),
+            listener = listener,
+        )
     }
     DisposableEffect(engine) {
         onVolumeHandlerChange(engine::setVolumeDirection)
@@ -257,25 +253,6 @@ fun ReaderScreen(
 }
 
 private fun Color.toCssHex(): String = String.format("#%06X", toArgb() and 0xFFFFFF)
-
-private data class ReaderEngineArguments(
-    val context: Context,
-    val sourceUri: String,
-    val contentHash: String,
-    val locator: String?,
-    val initialProgress: Double,
-    val backgroundColor: String,
-    val foregroundColor: String,
-    val accentColor: String,
-    val overviewBackgroundColor: Int,
-    val initialStyle: String
-) {
-    fun createBitmap(listener: ReaderEngineListener): ReaderEngine = BitmapReaderEngine(
-        context, sourceUri.toUri(), contentHash, locator, initialProgress, backgroundColor,
-        foregroundColor, accentColor, overviewBackgroundColor, initialStyle, listener
-    )
-
-}
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

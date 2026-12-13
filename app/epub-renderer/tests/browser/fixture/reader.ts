@@ -2,6 +2,7 @@ import type { ReadingStyle } from '../../../src/publication/reading-style';
 import type { PublisherAlignment, ResourceFixture } from './publications';
 import type { ViewportSize } from '../../../src/viewport/reader-viewport';
 
+import { sameTypography } from '../../../src/publication/reading-style';
 import { ReaderViewport } from '../../../src/viewport/reader-viewport';
 import { defaultStyle, LargePublication, prosePublication } from './publications';
 import '../../../src/styles/reader.css';
@@ -53,31 +54,38 @@ const readerTest = {
   },
   resize(nextSize: ViewportSize) { this.layout(nextSize); viewport.resize(nextSize); },
   configure(next: Partial<ReadingStyle>) {
-    style = { ...style, ...next };
+    const updated = { ...style, ...next };
+    const paintOnly = sameTypography(style, updated);
+    style = updated;
     if (publication instanceof LargePublication) throw new Error('Typography requires a prose fixture');
     const prose = publication;
-    viewport.configure(() => prose.setStyle(style));
+    if (paintOnly) viewport.repaint(() => prose.setStyle(style));
+    else viewport.configure(() => prose.setStyle(style));
   },
-  block(page: number) { if (publication instanceof LargePublication) publication.block(page); },
-  release(page: number) { if (publication instanceof LargePublication) publication.release(page); },
   releaseBackgroundPagination() {
     releaseBackgroundPagination?.();
     releaseBackgroundPagination = null;
   },
   snapshot() {
-    const track = viewer.querySelector<HTMLElement>('#helium-page-track')!;
-    const offset = new DOMMatrix(getComputedStyle(track).transform).m41;
     const loadedPages = [...viewer.querySelectorAll<HTMLIFrameElement>('iframe')]
       .filter(frame => frame.style.visibility === 'visible')
       .map(frame => Number((frame.parentElement as HTMLElement).dataset.page));
-    const visualPage = 1 - offset / size.width;
-    return { current: Math.round(visualPage), total: viewer.children[0].children.length,
+    const visualPage = Number(viewer.dataset.currentPage);
+    return { current: Math.round(visualPage), total: Number(viewer.dataset.totalPages),
       visualPage, loadedPages,
       paginationComplete: 'paginationComplete' in publication
         ? publication.paginationComplete()
         : true,
       frameCount: viewer.querySelectorAll('iframe').length, cardCount: viewer.children[0].children.length };
   },
+  async preparePage(number: number) {
+    const page = await viewport.prepareSnapshotPage(number);
+    return page && { ...page, ...publication.pagePosition(page) };
+  },
+  async prepareLocation(locator: string) {
+    return viewport.prepareBitmapLocation({ section: 0, cfi: locator });
+  },
+  async currentBitmap() { return viewport.prepareCurrentBitmapPage(); },
   async walkPages() {
     if (publication instanceof LargePublication) throw new Error('Page measurement requires prose');
     const frame = document.createElement('iframe');

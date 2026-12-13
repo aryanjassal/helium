@@ -8,7 +8,7 @@ import { clamp } from '../shared/math';
 import bookCss from '../styles/book.css?raw';
 import publicationLayoutCss from '../styles/publication-layout.css?raw';
 
-const PAGINATION_LAYOUT_SCHEMA = 2;
+const PAGINATION_LAYOUT_SCHEMA = 3;
 
 /** Identity for cached page counts. Every layout-affecting input belongs here. */
 export function paginationLayoutKey(

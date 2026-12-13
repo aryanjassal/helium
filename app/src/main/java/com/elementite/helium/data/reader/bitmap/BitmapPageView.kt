@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.animation.ValueAnimator
 import android.view.MotionEvent
@@ -19,6 +20,7 @@ import com.elementite.helium.R
 class BitmapPageView(context: Context) : View(context) {
     private val showActionRegions = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val pageBounds = Rect()
     private val spinnerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val actionRegionFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.MAGENTA
@@ -33,6 +35,7 @@ class BitmapPageView(context: Context) : View(context) {
     }
     private val spinnerBitmap = BitmapFactory.decodeResource(resources, R.drawable.progress_72)
     private var page: RenderedPage? = null
+    private var loadingBackground = Color.BLACK
     private var loadingTarget = false
     private var loadingAngle = 0f
     private var loadingAnimator: ValueAnimator? = null
@@ -74,6 +77,7 @@ class BitmapPageView(context: Context) : View(context) {
 
     fun showBlankLoading(backgroundColor: Int) {
         page = null
+        loadingBackground = backgroundColor
         setBackgroundColor(backgroundColor)
         setTargetLoading(true)
         invalidate()
@@ -99,18 +103,27 @@ class BitmapPageView(context: Context) : View(context) {
         invalidate()
     }
 
+    override fun onDetachedFromWindow() {
+        loadingAnimator?.cancel()
+        loadingAnimator = null
+        velocityTracker?.recycle()
+        velocityTracker = null
+        super.onDetachedFromWindow()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         paint.alpha = 255
         paint.color = Color.WHITE
         page?.takeUnless { it.bitmap.isRecycled }?.let {
-            canvas.drawBitmap(it.bitmap, null, canvas.clipBounds, paint)
+            pageBounds.set(0, 0, width, height)
+            canvas.drawBitmap(it.bitmap, null, pageBounds, paint)
             if (showActionRegions && it.quality == RenderQuality.READING) {
                 drawActionRegions(canvas, it)
             }
         }
         if (loadingTarget) {
-            canvas.drawColor(page?.backgroundColor ?: Color.BLACK)
+            canvas.drawColor(page?.backgroundColor ?: loadingBackground)
             drawSpinner(canvas, width, height)
         }
     }

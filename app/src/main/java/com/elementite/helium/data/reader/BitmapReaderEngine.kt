@@ -82,9 +82,10 @@ class BitmapReaderEngine(
     private var pendingTrimLevel = 0
     private var overviewVisible = false
     private var overviewRequested = false
+    private var overviewMoving = false
     private val diagnostics = ReaderDiagnostics()
     private val bitmapPool = BitmapPool()
-    private val repository = ThreePageRepository<RenderedPage> { bitmapPool.release(it.bitmap) }
+    private val repository = ThreePageRepository<RenderedPage>(::releaseAfterDisplayHandoff)
     private val overviewCache = linkedMapOf<Int, RenderedPage>()
     private var overviewFocusPage = 1
     private var pendingSeekPage: Int? = null
@@ -125,6 +126,7 @@ class BitmapReaderEngine(
             requestOverviewNeighborhood(overviewFocusPage)
         }
         onMotionChanged = { moving ->
+            overviewMoving = moving
             if (moving) {
                 // WebView.draw() and bitmap publication both touch the UI thread.
                 // Let already-cached cards move freely and defer that work until
@@ -133,6 +135,7 @@ class BitmapReaderEngine(
                 diagnostics.record("overview_motion", "moving=true rendering=deferred")
             } else {
                 diagnostics.record("overview_motion", "moving=false rendering=resumed")
+                requestOverviewNeighborhood(overviewFocusPage)
             }
         }
         onCenteredPageChanged = { page ->
@@ -222,13 +225,21 @@ class BitmapReaderEngine(
         if (destroyed || style == json) return
         cancelTurnImmediately()
         cancelReplacementForLayoutReflow()
+        val previousStyle = JSONObject(style)
+        val nextStyle = JSONObject(json)
+        val typographyChanged = previousStyle.optString("fontFamily") != nextStyle.optString("fontFamily") ||
+            previousStyle.optDouble("fontSize") != nextStyle.optDouble("fontSize") ||
+            previousStyle.optDouble("lineHeight") != nextStyle.optDouble("lineHeight") ||
+            previousStyle.optString("alignment") != nextStyle.optString("alignment")
         style = json
         styleRevision += 1
         clearOverviewCache()
         generation += 1
-        paginationExact = false
-        paginationCompleteAvailable = false
-        totalPages = 0
+        if (typographyChanged) {
+            paginationExact = false
+            paginationCompleteAvailable = false
+            totalPages = 0
+        }
         layoutKey = createLayoutKey()
         state = ReaderState.Reflowing
         pageColor = runCatching {
@@ -244,14 +255,14 @@ class BitmapReaderEngine(
 
     override fun scrubPage(page: Float, finished: Boolean) {
         if (!page.isFinite()) return
-        if (overviewVisible) overviewView.scrubTo(page, finished)
+        if (overviewRequested) overviewView.scrubTo(page, finished)
         else if (finished) seekPage(page.toInt())
     }
 
     override fun seekPage(page: Int) {
         if (destroyed || page < 1) return
         val target = page.coerceAtMost(totalPages.coerceAtLeast(page))
-        if (overviewVisible) overviewView.animateToPage(target) else requestReplacement(target)
+        if (overviewRequested) overviewView.animateToPage(target) else requestReplacement(target)
     }
 
     private fun requestReplacement(page: Int) {
@@ -356,7 +367,7 @@ class BitmapReaderEngine(
     }
 
     private fun requestOverviewNeighborhood(center: Int) {
-        if (!overviewVisible || totalPages < 1) return
+        if (!overviewRequested || overviewMoving || totalPages < 1) return
         val wanted = (center - OVERVIEW_CACHE_RADIUS).coerceAtLeast(1)..
             (center + OVERVIEW_CACHE_RADIUS).coerceAtMost(totalPages)
         val snapshot = repository.snapshot()
@@ -374,14 +385,15 @@ class BitmapReaderEngine(
             }
         }
         overviewCache.keys.filter { it !in wanted }.forEach { number ->
-            overviewCache.remove(number)?.let { bitmapPool.release(it.bitmap) }
+            overviewCache.remove(number)?.let(::releaseAfterDisplayHandoff)
         }
         updateOverviewCards()
     }
 
     private fun clearOverviewCache() {
-        overviewCache.values.forEach { bitmapPool.release(it.bitmap) }
+        overviewCache.values.forEach(::releaseAfterDisplayHandoff)
         overviewCache.clear()
+        updateOverviewCards()
     }
 
     private fun updateOverviewCards() {
@@ -630,26 +642,30 @@ class BitmapReaderEngine(
                     "durationMs=${(request.preparedAtNanos - request.startedAtNanos) / 1_000_000.0}",
             )
         }
-        val metadata = JSONObject(json)
+        val metadata = try {
+            JSONObject(json).also {
+                require(it.getInt("pageNumber") > 0) { "Invalid page number" }
+                require(it.getInt("totalPages") >= it.getInt("pageNumber")) { "Invalid page total" }
+                require(it.getDouble("progress").isFinite()) { "Invalid reading progress" }
+                require(it.getString("locator").isNotBlank()) { "Missing page location" }
+            }
+        } catch (error: Exception) {
+            worker.reject(request, "Invalid EPUB page metadata: ${error.message}")
+            return
+        }
         if (request.kind == RequestKind.PAGE && metadata.getInt("pageNumber") != request.page) {
             diagnostics.record(
                 "capture_rejected_page_identity",
                 "request=${request.id} expected=${request.page} actual=${metadata.getInt("pageNumber")}",
             )
-            worker.complete(request)
-            if (request.slot == Slot.CURRENT) {
-                failCurrentRender("The EPUB renderer returned the wrong page")
-            }
+            worker.reject(request, "The EPUB renderer returned the wrong page")
             return
         }
         val key = layoutKey ?: createLayoutKey().also { layoutKey = it }
         val width = worker.webView.width
         val height = worker.webView.height
         if (width != compositor.width || height != compositor.height || width <= 0 || height <= 0) {
-            worker.complete(request)
-            if (request.slot == Slot.CURRENT) {
-                failCurrentRender("EPUB page dimensions do not match the reader viewport")
-            }
+            worker.reject(request, "EPUB page dimensions do not match the reader viewport")
             return
         }
         request.visualStateStartedAtNanos = System.nanoTime()
@@ -678,23 +694,27 @@ class BitmapReaderEngine(
                     } else Bitmap.Config.ARGB_8888
                     val buffer = acquireBitmapBuffer(outputWidth, outputHeight, bitmapConfig)
                     if (buffer == null) {
-                        worker.complete(request)
-                        if (request.slot == Slot.CURRENT) {
-                            failCurrentRender("Not enough memory to render this EPUB page")
-                        }
+                        worker.reject(request, "Not enough memory to render this EPUB page")
                         return@postOnAnimation
                     }
                     val canvas = buffer.canvas
                     val captureStart = System.nanoTime()
-                    canvas.save()
-                    canvas.drawColor(pageColor)
-                    canvas.scale(
-                        outputWidth.toFloat() / width,
-                        outputHeight.toFloat() / height,
-                    )
-                    canvas.clipRect(0, 0, width, height)
-                    worker.webView.paintPage(canvas)
-                    canvas.restore()
+                    val saveCount = canvas.save()
+                    try {
+                        canvas.drawColor(pageColor)
+                        canvas.scale(
+                            outputWidth.toFloat() / width,
+                            outputHeight.toFloat() / height,
+                        )
+                        canvas.clipRect(0, 0, width, height)
+                        worker.webView.paintPage(canvas)
+                    } catch (error: RuntimeException) {
+                        bitmapPool.release(buffer.bitmap)
+                        worker.reject(request, "Unable to capture EPUB page: ${error.message}")
+                        return@postOnAnimation
+                    } finally {
+                        canvas.restoreToCount(saveCount)
+                    }
                     diagnostics.record(
                         "capture_complete",
                         "worker=${worker.name} request=${request.id} quality=$quality " +
@@ -715,7 +735,6 @@ class BitmapReaderEngine(
                     val page = RenderedPage(
                         id = PageId(key, location),
                         start = location,
-                        end = location,
                         bitmap = buffer.bitmap,
                         contentRect = Rect(0, 0, outputWidth, outputHeight),
                         backgroundColor = pageColor,
@@ -723,7 +742,6 @@ class BitmapReaderEngine(
                         totalPages = stableTotal,
                         progress = metadata.getDouble("progress").coerceIn(0.0, 1.0),
                         producer = worker.name,
-                        createdAtNanos = System.nanoTime(),
                         quality = quality,
                         semantics = if (quality == RenderQuality.READING) {
                             parsePageSemantics(metadata, outputWidth, outputHeight)
@@ -752,6 +770,7 @@ class BitmapReaderEngine(
                 replacementLoading = false
                 pendingTurn = null
                 knownBoundary = null
+                val firstReady = repository.snapshot().current == null
                 val retainedPages = transferRepositoryPagesToOverview(page)
                 repository.reset(page) { outgoing ->
                     retainedPages.any { retained -> retained === outgoing }
@@ -771,7 +790,6 @@ class BitmapReaderEngine(
                 promotedOverviewPage?.let(::releaseAfterDisplayHandoff)
                 promotedOverviewPage = null
                 publishLocation(page)
-                val firstReady = state == ReaderState.Opening
                 state = ReaderState.Idle
                 Log.d(LOG_TAG, "Published current page ${page.pageNumber}/${page.totalPages}")
                 if (firstReady) listener.onReady()
@@ -802,7 +820,7 @@ class BitmapReaderEngine(
             }
             Slot.OVERVIEW -> {
                 overviewCache.put(page.pageNumber, page)?.let { old ->
-                    if (old !== page) bitmapPool.release(old.bitmap)
+                    if (old !== page) releaseAfterDisplayHandoff(old)
                 }
                 overviewView.updatePage(page)
                 // Maintain a three-request rolling window, nearest pages first.
@@ -1001,6 +1019,7 @@ class BitmapReaderEngine(
 
     /** Restore the repository-backed page and release any preview owned by a failed replacement. */
     private fun failCurrentRender(message: String) {
+        heldDirection = null
         val wasReplacement = replacementLoading || promotedOverviewPage != null
         replacementLoading = false
         compositor.setTargetLoading(false)
@@ -1033,8 +1052,9 @@ class BitmapReaderEngine(
             pendingTrimLevel = maxOf(pendingTrimLevel, level)
             return
         }
-        primary.cancelRequests()
-        prefetch.cancelRequests()
+        // A memory trim must not cancel the only request capable of leaving Opening/Reflowing.
+        if (primary.active?.slot != Slot.CURRENT) primary.cancelRequests()
+        if (prefetch.active?.slot != Slot.CURRENT) prefetch.cancelRequests()
         repository.trimToCurrent()
         clearOverviewCache()
         knownBoundary = null
@@ -1047,14 +1067,14 @@ class BitmapReaderEngine(
         handleMemoryPressure(level)
     }
 
-    private fun terminateForRendererDeath(worker: Worker, crashed: Boolean): Nothing {
+    private fun handleRendererDeath(worker: Worker, crashed: Boolean) {
         diagnostics.record(
             "renderer_fatal",
-            "worker=${worker.name} crashed=$crashed policy=terminate_process",
+            "worker=${worker.name} crashed=$crashed policy=close_reader",
         )
-        Log.e(LOG_TAG, "[${worker.name}] WebView renderer process died; terminating app")
-        android.os.Process.killProcess(android.os.Process.myPid())
-        kotlin.system.exitProcess(RENDERER_FATAL_EXIT_CODE)
+        Log.e(LOG_TAG, "[${worker.name}] WebView renderer process died; closing reader")
+        destroy()
+        listener.onError("The EPUB renderer stopped unexpectedly. Close and reopen the book to retry.")
     }
 
     override fun destroy() {
@@ -1079,6 +1099,9 @@ class BitmapReaderEngine(
         val requests = ArrayDeque<Request>()
         var active: Request? = null
         var ready = false
+        private val requestTimeout = Runnable {
+            active?.let { reject(it, "Timed out preparing the EPUB page") }
+        }
         private var rendererStarted = false
         private var gone = false
 
@@ -1098,32 +1121,33 @@ class BitmapReaderEngine(
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 addJavascriptInterface(Bridge(this@Worker, viewEpoch), "HeliumReader")
                 webChromeClient = object : WebChromeClient() {
-                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                    Log.d(LOG_TAG, "[$name] ${message.message()}")
-                    return true
+                    override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                        Log.d(LOG_TAG, "[$name] ${message.message()}")
+                        return true
+                    }
                 }
-            }
                 webViewClient = object : WebViewClientCompat() {
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    if (request.url.isTrustedBitmapRendererUrl()) assetLoader.shouldInterceptRequest(request.url)
-                    else WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                        if (request.url.isTrustedBitmapRendererUrl()) assetLoader.shouldInterceptRequest(request.url)
+                        else WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                    !request.url.isTrustedBitmapRendererUrl()
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                        !request.url.isTrustedBitmapRendererUrl()
 
-                override fun onPageFinished(view: WebView, url: String) {
-                    if (view !== webView || url != RENDERER_URL || rendererStarted || destroyed) return
-                    rendererStarted = true
-                    openBook(this@Worker)
+                    override fun onPageFinished(view: WebView, url: String) {
+                        if (view !== webView || url != RENDERER_URL || rendererStarted || destroyed) return
+                        rendererStarted = true
+                        openBook(this@Worker)
+                    }
+
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        if (view !== webView || gone || destroyed) return true
+                        gone = true
+                        cancelRequests()
+                        handleRendererDeath(this@Worker, detail.didCrash())
+                        return true
+                    }
                 }
-
-                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    if (view !== webView || gone || destroyed) return true
-                    gone = true
-                    cancelRequests()
-                    terminateForRendererDeath(this@Worker, detail.didCrash())
-                }
-            }
             }
         }
 
@@ -1208,6 +1232,7 @@ class BitmapReaderEngine(
             if (!ready || active != null || destroyed) return
             val request = requests.removeFirstOrNull() ?: return
             active = request
+            webView.postDelayed(requestTimeout, PAGE_REQUEST_TIMEOUT_MS)
             request.startedAtNanos = System.nanoTime()
             diagnostics.record(
                 "request_started",
@@ -1231,21 +1256,44 @@ class BitmapReaderEngine(
         }
 
         fun complete(request: Request) {
-            if (active === request) active = null
+            if (active !== request) return
+            webView.removeCallbacks(requestTimeout)
+            active = null
             drain()
         }
 
+        fun reject(request: Request, message: String) {
+            if (active !== request) return
+            complete(request)
+            if (request.generation != generation) return
+            if (request.slot == Slot.CURRENT) {
+                failCurrentRender(message)
+            } else {
+                // A failed chapter is retryable; only an explicit boundary marks the end of a book.
+                if (pendingTurn == request.direction && request.anchor == repository.snapshot().current?.id) {
+                    heldDirection = null
+                    cancelTurnImmediately()
+                    repository.snapshot().current?.let { compositor.show(it); publishLocation(it) }
+                    listener.onError(message)
+                }
+                Log.w(LOG_TAG, "Unable to prepare bitmap: $message")
+            }
+        }
+
         fun cancelRequests() {
+            webView.removeCallbacks(requestTimeout)
             requests.clear()
             active = null
         }
 
         fun destroy() {
             cancelRequests()
-            if (gone) return
-            webView.removeJavascriptInterface("HeliumReader")
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            if (!gone) {
+                webView.removeJavascriptInterface("HeliumReader")
+                webView.stopLoading()
+                webView.loadUrl("about:blank")
+            }
             webView.destroy()
         }
     }
@@ -1300,23 +1348,22 @@ class BitmapReaderEngine(
         fun onBitmapPageError(requestId: Int, resultGeneration: Int, message: String) = dispatch {
             val request = worker.active
             if (request == null || request.id != requestId || request.generation != resultGeneration) return@dispatch
+            worker.reject(request, message)
+        }
+
+        @JavascriptInterface
+        fun onBitmapBoundary(requestId: Int, resultGeneration: Int) = dispatch {
+            val request = worker.active ?: return@dispatch
+            if (request.id != requestId || request.generation != resultGeneration ||
+                request.generation != generation) return@dispatch
+            val direction = request.direction ?: return@dispatch
+            val anchor = request.anchor ?: return@dispatch
             worker.complete(request)
-            if (request.slot == Slot.CURRENT) {
-                failCurrentRender(message)
-            }
-            else {
-                val direction = request.direction
-                val anchor = request.anchor
-                if (direction != null && anchor != null && repository.snapshot().current?.id == anchor) {
-                    knownBoundary = anchor to direction
-                    if (pendingTurn == direction) {
-                        pendingTurn = null
-                        pendingTurnCount = 0
-                        compositor.setTargetLoading(false)
-                        repository.snapshot().current?.let(::publishLocation)
-                    }
-                }
-                Log.w(LOG_TAG, "Unable to prepare adjacent bitmap: $message")
+            if (repository.snapshot().current?.id != anchor) return@dispatch
+            knownBoundary = anchor to direction
+            if (pendingTurn == direction) {
+                cancelTurnImmediately()
+                repository.snapshot().current?.let { compositor.show(it); publishLocation(it) }
             }
         }
 
@@ -1359,11 +1406,11 @@ class BitmapReaderEngine(
     private enum class RequestKind { CURRENT, PAGE, ADJACENT, LOCATION, HREF }
 
     private companion object {
+        const val PAGE_REQUEST_TIMEOUT_MS = 30_000L
         const val MAX_OVERVIEW_REQUESTS = 3
         const val OVERVIEW_CACHE_RADIUS = 5
         const val OVERVIEW_LINEAR_SCALE = .5f
         const val OVERVIEW_MAX_DIMENSION_PX = 1024
-        const val RENDERER_FATAL_EXIT_CODE = 10
         const val LOG_TAG = "BitmapReader"
         const val RENDERER_URL =
             "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/epub-renderer/index.html"

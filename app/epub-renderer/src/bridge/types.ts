@@ -22,4 +22,5 @@ export interface HeliumReaderBridge {
   onBitmapPageReady?(requestId: number, generation: number, pageJson: string): void;
   onBitmapPageError?(requestId: number, generation: number, message: string): void;
   onBitmapPaginationComplete?(): void;
+  onBitmapBoundary?(requestId: number, generation: number): void;
 }

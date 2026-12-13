@@ -16,7 +16,7 @@ The reader, statistics, and settings experiences are still under development.
 
 - Android Studio with the Android SDK configured
 - Android SDK Platform 37
-- JDK 17 or newer
+- JDK 25 for the Gradle daemon (selected by `gradle/gradle-daemon-jvm.properties`)
 - Node.js 22.18+ on the 22.x line, or Node.js 24.11+ (required by the renderer lint tooling)
 - An Android device or emulator running Android 8.0 (API 26) or newer
 
@@ -53,51 +53,41 @@ With Android Debug Bridge available and a device connected, install it with:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## VS Code
+## Device and emulator testing
 
-Open the repository root in VS Code. On Linux/macOS, the checked-in workflows require
-Python 3, Node.js/npm, the Android SDK, and a JDK. The script respects `JAVA_HOME`,
-otherwise prefers Android Studio's bundled JDK at its standard installation path.
-The Gradle daemon configuration currently requests Java 25.
-
-- **Run and Debug**: select **Android: Build, install and run**, then press **F5**
-  (or **Ctrl+F5**). This builds the debug APK, starts an emulator if needed, waits
-  for boot, installs the APK while preserving app data, and restarts Helium.
-- **Ctrl+Shift+B**: build the debug APK.
-- **Terminal → Run Task**: choose **Android: Sync Gradle dependencies**,
-  **Build debug APK**, **Build, install and run**, **Start emulator**, or **List emulators**.
-  These actions also appear in the Run and Debug dropdown.
-
-The launch entries use VS Code's built-in JavaScript Debug Terminal to invoke the
-workflow; they do not attach a Kotlin/Java debugger to Android.
-Sync configures Gradle and downloads debug compile/runtime dependencies. It does
-not perform Android Studio's IDE model import or configure Kotlin language support.
-
-The SDK is discovered from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `local.properties`,
-or standard SDK directories. Create an AVD once in Android Studio's Device Manager.
-With one running emulator, the script reuses it; with none running and one installed
-AVD, it starts that AVD. If there are multiple choices, select one by setting
-`HELIUM_AVD` in the task's `options.env` or the launch entry's `env`:
-
-```json
-{ "HELIUM_AVD": "Galaxy_S24_Ultra" }
-```
-
-You can also run the same commands in the terminal:
+Use the `Galaxy_S24_Ultra` AVD for automated tests and visual checks. Keep the
+physical phone for installing builds and manual testing. List targets each session;
+wireless debugging IP addresses and ports can change:
 
 ```bash
-python3 scripts/android.py sync
-python3 scripts/android.py build
-python3 scripts/android.py avds
-python3 scripts/android.py emulator --avd Galaxy_S24_Ultra
-python3 scripts/android.py run --avd Galaxy_S24_Ultra
+adb devices -l
+emulator -list-avds
+emulator -avd Galaxy_S24_Ultra
 ```
 
-The build runs `npm ci` when renderer dependencies have not been installed by this
-script or its package files change. Emulator boot has a 240-second timeout
-(overridable with `--boot-timeout`); startup output is saved in `build/emulator.log`.
-The emulator stays open after the workflow finishes. These workflows target
-emulators; physical devices are not selected automatically.
+If `adb` or `emulator` is not on your PATH, add your Android SDK's `platform-tools`
+and `emulator` directories. Set `sdk.dir` in `local.properties` to the SDK directory.
+Create the AVD through Android Studio's Device Manager if it is not listed.
+The AVD name describes the profile; its system image is a standard Android image,
+so Samsung-specific behavior still needs manual checking on the phone.
+
+Run instrumentation on the emulator's serial from `adb devices`, selecting just one
+target when the phone is also connected:
+
+```bash
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+adb -s emulator-5554 exec-out screencap -p > build/emulator.png
+```
+
+To reinstall on the phone, substitute its current serial from `adb devices` below.
+`-r` preserves the existing library, reading positions, and preferences:
+
+```bash
+adb -s PHONE_SERIAL install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Keep the target unlocked and Helium in the foreground during manual UI checks.
+No persistent phone IP address or port is configured in the repository.
 
 ## Local checks
 
@@ -124,7 +114,7 @@ Compile the Android sources and renderer together:
 Build and run the existing local checks:
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
 ## Trying EPUB import
@@ -199,12 +189,13 @@ For an existing browser: `CHROME_BIN=/path/to/chromium npm test`.
 See [test structure and writing guidelines](app/epub-renderer/tests/README.md) for
 individual suites, debugging, coverage boundaries, and test conventions.
 
-Reader pages occupy a continuous strip of lightweight cards. Nearby page contents
-preload progressively (up to 32 pages on either side), with a 128-frame cache plus
-in-flight renders. This avoids retaining every chapter iframe in large books.
-Slider clicks ease out over 500 ms and can be retargeted during motion; destination
-text has loading priority and empty cards may briefly appear along the route.
+The visible reader uses native bitmap pages. Two offscreen WebViews lay out EPUB
+content and stage only requested snapshots; they do not maintain a browser page
+carousel or preload an independent neighborhood of iframes. Android owns the
+previous/current/next reading pages and a bounded overview cache.
 
-Overview flicks coast according to their release velocity, then settle to the nearest
-page with a damped spring. Slider drags track the page strip live, including fractional
-page positions, and spring onto the nearest page when released.
+Reading snapshots use full-resolution `ARGB_8888`. Overview snapshots use half
+resolution, capped at 1024 px, with `RGB_565`. Overview rendering pauses during
+motion and resumes after settlement. Activating a preview promotes it to reading
+quality while preserving its stable EPUB location. Fonts, images, typography,
+and viewport changes are resolved before bitmap publication.

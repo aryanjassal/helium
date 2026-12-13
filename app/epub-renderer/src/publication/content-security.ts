@@ -18,9 +18,12 @@ function allowBlobInStylePolicy(policy: string): string {
     const tokens = directive.split(/\s+/u);
     const name = tokens[0]?.toLowerCase();
     if (name !== 'style-src' && name !== 'style-src-elem') return directive;
-    if (name === 'style-src') styleSources = tokens.slice(1);
+    if (name === 'style-src') styleSources = tokens.slice(1).filter(source => source !== "'none'");
     if (name === 'style-src-elem') hasStyleElementDirective = true;
-    return tokens.includes('blob:') ? directive : `${directive} blob:`;
+    const sources = tokens.slice(1).filter(source => source !== "'none'");
+    if (!sources.includes("'unsafe-inline'")) sources.push("'unsafe-inline'");
+    if (!sources.includes('blob:')) sources.push('blob:');
+    return `${name} ${sources.join(' ')}`;
   });
   if (!styleSources) {
     updated.push("style-src 'self' 'unsafe-inline' blob:");
@@ -28,6 +31,7 @@ function allowBlobInStylePolicy(policy: string): string {
   }
   if (!hasStyleElementDirective) {
     const sources = styleSources as string[];
+    if (!sources.includes("'unsafe-inline'")) sources.push("'unsafe-inline'");
     updated.push(`style-src-elem ${sources.includes('blob:') ? sources.join(' ') : `${sources.join(' ')} blob:`}`);
   }
   return `${updated.join('; ')};`;

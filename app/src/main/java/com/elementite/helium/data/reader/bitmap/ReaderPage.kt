@@ -22,7 +22,6 @@ enum class RenderQuality { OVERVIEW, READING }
 
 sealed interface PageAction {
     data class InternalLink(val sourceSection: Int, val href: String) : PageAction
-    data class ExternalLink(val uri: String) : PageAction
 }
 
 data class PageActionRegion(val bounds: RectF, val action: PageAction)
@@ -36,7 +35,6 @@ data class PageSemantics(
 data class RenderedPage(
     val id: PageId,
     val start: BookLocation,
-    val end: BookLocation,
     val bitmap: Bitmap,
     val contentRect: Rect,
     val backgroundColor: Int,
@@ -44,7 +42,6 @@ data class RenderedPage(
     val totalPages: Int,
     val progress: Double,
     val producer: String,
-    val createdAtNanos: Long,
     val quality: RenderQuality = RenderQuality.READING,
     val semantics: PageSemantics = PageSemantics.EMPTY,
 ) {

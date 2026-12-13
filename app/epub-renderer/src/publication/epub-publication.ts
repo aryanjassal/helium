@@ -43,6 +43,14 @@ export class EpubPublication implements Publication {
     this.style = style;
   }
 
+  /** Change paint colors without discarding chapter layout or pagination counts. */
+  public repaint(document: Document): void {
+    const variables = document.documentElement.style;
+    variables.setProperty('--reader-background', this.style?.background ?? this.background);
+    variables.setProperty('--reader-foreground', this.style?.foreground ?? this.foreground);
+    variables.setProperty('--reader-accent', this.accent);
+  }
+
   public destroy(): void {
     this.disposed = true;
     this.layoutGeneration += 1;
@@ -131,20 +139,6 @@ export class EpubPublication implements Publication {
         1,
       total: counts.reduce((sum, count) => sum + count, 0),
     };
-  }
-
-  public pageNumber(location: PublicationLocation): number {
-    const counts = this.effectiveCounts();
-    const section = clamp(location.section, 0, this.counts.length - 1);
-    const page =
-      location.page === 'last'
-        ? counts[section] - 1
-        : (location.page ?? 0);
-    return (
-      counts.slice(0, section).reduce((sum, count) => sum + count, 0) +
-      page +
-      1
-    );
   }
 
   public locationForPage(number: number): PublicationLocation {
@@ -305,7 +299,7 @@ export class EpubPublication implements Publication {
     return document;
   }
 
-  /** Load section HTML once and share its cached promise across carousel slots. */
+  /** Load section HTML once and share its cached promise across snapshot requests. */
   private renderSection(index: number): Promise<string> {
     let rendered = this.sectionHtml.get(index);
     if (!rendered) {

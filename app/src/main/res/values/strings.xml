@@ -39,8 +39,6 @@
     <string name="reading_status">Reading status</string>
     <string name="clear_filters">Clear filters</string>
     <string name="loading_book">Loading book…</string>
-    <string name="back">Back</string>
-    <string name="more_options">More options</string>
     <string name="book_missing">This book is no longer in the library</string>
     <string name="epub_access_denied">Android did not grant access to the selected EPUB.</string>
 </resources>

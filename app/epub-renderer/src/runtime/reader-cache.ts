@@ -18,6 +18,7 @@ export function loadPageCounts(
   const record = read<PaginationRecord>(cacheKey('pages', bookKey, layoutKey));
   if (
     !record ||
+    !Array.isArray(record.counts) ||
     record.counts.length !== sectionCount ||
     record.counts.some(count => count !== null && (!Number.isInteger(count) || count < 1))
   ) return null;
@@ -37,7 +38,8 @@ export function savePageCounts(
 }
 
 export function loadLocations(bookKey: string | undefined): string | null {
-  return bookKey ? read<string>(cacheKey('locations', bookKey, '1000')) : null;
+  const locations = bookKey ? read<unknown>(cacheKey('locations', bookKey, '1000')) : null;
+  return typeof locations === 'string' ? locations : null;
 }
 
 export function saveLocations(bookKey: string | undefined, locations: string): void {
@@ -72,7 +74,8 @@ function write(key: string, value: unknown): void {
 function touch(key: string): void {
   try {
     const stored = localStorage.getItem(CACHE_INDEX_KEY);
-    const keys = stored ? JSON.parse(stored) as string[] : [];
+    const parsed: unknown = stored ? JSON.parse(stored) : [];
+    const keys = Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === 'string') : [];
     const next = [key, ...keys.filter(entry => entry !== key)];
     for (const expired of next.slice(MAX_CACHE_ENTRIES)) localStorage.removeItem(expired);
     localStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(next.slice(0, MAX_CACHE_ENTRIES)));

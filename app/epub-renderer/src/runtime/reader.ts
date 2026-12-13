@@ -3,6 +3,7 @@ import type { Book } from '@likecoin/epub-ts';
 import type { PublicationLocation, RenderedPage, ViewportSize } from '../viewport/reader-viewport';
 
 import ePub, { EpubCFI } from '@likecoin/epub-ts';
+import { sameTypography } from '../publication/reading-style';
 import { debugLog } from '../shared/debug';
 import { errorCode } from '../shared/errors';
 import { EpubPublication } from '../publication/epub-publication';
@@ -16,7 +17,7 @@ const DEFAULT_TEXT_COLOR = '#121212';
 const DEFAULT_FOREGROUND_COLOR = '#f2f0f4';
 const DEFAULT_ACCENT_COLOR = '#b69df8';
 
-// The carousel viewer surface is identified by this DOM id.
+// The offscreen snapshot surface is identified by this DOM id.
 const VIEWER_ELEMENT_ID = 'viewer';
 
 // Request cache policy applied when downloading the EPUB over the network.
@@ -29,6 +30,7 @@ let readerViewport: ReaderViewport | null = null;
 let activePublication: EpubPublication | null = null;
 let activeBook: Book | null = null;
 let requestedStyle = '';
+let currentStyle: ReadingStyle | undefined;
 let openGeneration = 0;
 let currentBackground = DEFAULT_TEXT_COLOR;
 
@@ -53,10 +55,10 @@ export async function openBook(
   closeBook();
   const generation = openGeneration;
   requestedStyle = JSON.stringify(style);
+  currentStyle = style;
   currentBackground = style?.background ?? background;
 
   try {
-    const size = applyMeasuredLayout();
     const book = await openEpub(url);
     if (generation !== openGeneration) { book.destroy(); return; }
     activeBook = book;
@@ -84,11 +86,11 @@ export async function openBook(
       cacheKey,
       initialProgress,
     );
-    if (style) publication.setStyle(style);
+    if (currentStyle) publication.setStyle(currentStyle);
     activePublication = publication;
     readerViewport = new ReaderViewport(
       requireViewer(),
-      size,
+      applyMeasuredLayout(),
       publication,
       backgroundPagination,
     );
@@ -194,9 +196,6 @@ function isSuccessfulArrayBufferResponse(
   );
 }
 
-/**
- * Turns the next page in the current book, if one is open. No-op otherwise.
- */
 /** Prepare one viewport-local page and return its immutable publication identity. */
 export async function prepareBitmapPage(
   pageNumber: number,
@@ -244,7 +243,11 @@ export async function prepareAdjacentBitmapPage(
       parseLocator(anchorLocator),
       direction,
     );
-    if (!page || !activePublication) throw new Error('Adjacent bitmap page is unavailable');
+    if (!activePublication) throw new Error('Bitmap worker is not ready');
+    if (!page) {
+      window.HeliumReader?.onBitmapBoundary?.(requestId, generation);
+      return;
+    }
     publishBitmapPage(page, requestId, generation);
   } catch (error) {
     window.HeliumReader?.onBitmapPageError?.(
@@ -378,7 +381,7 @@ function applyMeasuredLayout(): ViewportSize {
  */
 function requireViewer(): HTMLElement {
   const viewer = document.getElementById(VIEWER_ELEMENT_ID);
-  if (!viewer) throw new Error('The carousel viewer surface is missing');
+  if (!viewer) throw new Error('The bitmap viewer surface is missing');
   return viewer;
 }
 
@@ -397,10 +400,14 @@ function reportReaderError(error: unknown): void {
 export function setReadingStyle(style: ReadingStyle): void {
   const key = JSON.stringify(style);
   if (requestedStyle === key) return;
+  const paintOnly = sameTypography(currentStyle, style);
   requestedStyle = key;
-  readerViewport?.configure(() => {
+  currentStyle = style;
+  currentBackground = style.background;
+  const update = (): void => {
     activePublication?.setStyle(style);
-    currentBackground = style.background;
     document.documentElement.style.setProperty('--reader-background', currentBackground);
-  });
+  };
+  if (paintOnly) readerViewport?.repaint(update);
+  else readerViewport?.configure(update);
 }

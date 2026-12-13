@@ -32,7 +32,7 @@ class BitmapPool(private val maxRetained: Int = 2) {
     }
 
     fun release(bitmap: Bitmap) {
-        if (bitmap.isRecycled) return
+        if (bitmap.isRecycled || available.any { it.bitmap === bitmap }) return
         if (available.size >= maxRetained) bitmap.recycle()
         else available.addLast(Buffer(bitmap, Canvas(bitmap), reused = false))
     }

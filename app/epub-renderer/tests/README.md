@@ -24,15 +24,37 @@ and `npm run typecheck` include the browser specs, fixture code, and test config
 | `lint-conventions.test.mjs` | Node + ESLint RuleTester | Valid/invalid cases for the custom lint rules |
 | `browser/pagination.spec.ts` | Chromium | Real column counts, first/last pages, typography, queued resize |
 | `browser/alignment.spec.ts` | Chromium | Publisher alignment, separators, centered titles |
-| `browser/cache.spec.ts` | Chromium + synthetic 1,001-page publication | Bounded iframe working-set preloading |
-| `browser/epub-fixtures.spec.ts` | Chromium | Production parsing, bitmap metadata, link semantics and href resolution |
-| `browser/prepared-chapter.spec.ts` | Chromium | Publisher CSP rewriting for generated styles |
+| `browser/cache.spec.ts` | Chromium + synthetic 1,001-page publication | Requested snapshots, bounded iframe count, layout invalidation, current-page identity |
+| `browser/epub-fixtures.spec.ts` | Chromium | Production parsing, bitmap metadata, link semantics, href resolution, missing-chapter recovery and book boundaries |
+| `browser/prepared-chapter.spec.ts` | Chromium | Publisher CSP rewriting and strict-policy column layout |
 | `browser/resource-readiness.spec.ts` | Chromium | Image and font readiness before bitmap capture |
 
-Android JUnit tests run separately with `./gradlew :app:testDebugUnitTest` from the
+Android JVM tests run separately with `./gradlew :app:testDebugUnitTest` from the
 repository root. These include preference repository behavior using a fake DAO.
 Browser tests do not exercise Compose, system bars, native slider event delivery,
-a real Room database, or EPUB archive import.
+a real Room database, or the Android document picker. Production EPUB archive parsing
+is exercised by the browser fixture tests.
+
+Run native integration tests on the emulator (use its current serial from `adb devices`):
+
+```sh
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+```
+
+`BitmapReaderIntegrationTest` runs a real fixture through the Android asset loader,
+offscreen WebView, JavaScript bridge, capture, native navigation, overview exit,
+typography reflow, memory pressure during a seek, and malformed-response recovery. It also checks captured ink and
+light/sepia loading backgrounds. `BitmapPoolTest` checks buffer reuse, independent
+borrowers, configuration matching, recycling, and duplicate releases. Test EPUBs
+are packaged only in the instrumentation APK. Reserve the physical phone for
+manual testing and installing builds.
+
+For emulator screenshots, add
+`-Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true` to the
+instrumentation command. On API 29+, the test writes reading and overview PNGs to
+`/sdcard/Pictures/HeliumTests`; copy them with `adb -s emulator-5554 pull
+/sdcard/Pictures/HeliumTests build/screenshots/`. Screenshots are opt-in and survive
+the test runner's app cleanup.
 
 ## How browser tests work
 
@@ -62,7 +84,7 @@ npm run test:unit
 npm run test:browser -- pagination.spec.ts
 npm run test:browser -- --grep 'bitmap metadata'
 npm run test:browser -- --ui
-npm run test:browser -- --debug navigation.spec.ts
+npm run test:browser -- --debug epub-fixtures.spec.ts
 npx playwright show-report
 ```
 
