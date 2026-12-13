@@ -13,30 +13,16 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.VelocityTracker
-import android.content.pm.ApplicationInfo
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withRotation
 import kotlin.math.abs
 import com.elementite.helium.R
 
 class BitmapPageView(context: Context) : View(context) {
-    private val showActionRegions = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val pageBounds = Rect()
     private val spinnerBounds = RectF()
-    private val actionBounds = RectF()
     private val spinnerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val actionRegionFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.MAGENTA
-        alpha = 64
-        style = Paint.Style.FILL
-    }
-    private val actionRegionStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.MAGENTA
-        alpha = 220
-        style = Paint.Style.STROKE
-        strokeWidth = resources.displayMetrics.density
-    }
     private val spinnerBitmap = BitmapFactory.decodeResource(resources, R.drawable.progress_72)
     private var page: RenderedPage? = null
     private var loadingBackground = Color.BLACK
@@ -114,9 +100,7 @@ class BitmapPageView(context: Context) : View(context) {
         page?.takeUnless { it.bitmap.isRecycled }?.let {
             pageBounds.set(0, 0, width, height)
             canvas.drawBitmap(it.bitmap, null, pageBounds, paint)
-            if (showActionRegions && it.quality == RenderQuality.READING) {
-                drawActionRegions(canvas, it)
-            }
+            // if (it.quality == RenderQuality.READING) drawActionRegions(canvas, it)
         }
         if (loadingTarget) {
             canvas.drawColor(page?.backgroundColor ?: loadingBackground)
@@ -273,6 +257,20 @@ class BitmapPageView(context: Context) : View(context) {
             ?.action
     }
 
+    /* Debug overlay for inspecting link hit targets.
+    private val actionBounds = RectF()
+    private val actionRegionFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.MAGENTA
+        alpha = 64
+        style = Paint.Style.FILL
+    }
+    private val actionRegionStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.MAGENTA
+        alpha = 220
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density
+    }
+
     private fun drawActionRegions(canvas: Canvas, current: RenderedPage) {
         val content = current.contentRect
         if (content.width() <= 0 || content.height() <= 0) return
@@ -289,6 +287,7 @@ class BitmapPageView(context: Context) : View(context) {
             canvas.drawRect(actionBounds, actionRegionStrokePaint)
         }
     }
+    */
 
     private companion object {
         const val COMMIT_DISTANCE_FRACTION = 0.33f
