@@ -16,6 +16,5 @@ class OffscreenPageWebView(context: Context) : WebView(context) {
 
     override fun onDraw(canvas: Canvas) = Unit
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = false
-
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = false
 }

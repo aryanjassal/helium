@@ -103,6 +103,22 @@ test('theme changes repaint the same iframe and preserve exact pagination and lo
   expect(repainted?.locator).toBe(current?.locator);
 });
 
+test('a theme change still paints the current page while another frame has no root', async ({ page, reader }) => {
+  await reader.open();
+  await page.evaluate(async () => {
+    await window.readerTest.currentBitmap();
+    const frames = document.querySelectorAll<HTMLIFrameElement>('#viewer iframe');
+    if (frames.length !== 2) throw new Error('Expected an initial frame and a bitmap frame');
+    const initial = frames[0].contentDocument;
+    if (!initial) throw new Error('Missing initial document');
+    initial.documentElement.remove();
+    window.readerTest.configure({ background: '#f2e6ce' });
+  });
+  await reader.ready();
+  const body = page.frameLocator('#viewer iframe').last().locator('body');
+  await expect(body).toHaveCSS('background-color', 'rgb(242, 230, 206)');
+});
+
 test('theme changes do not restart incomplete background pagination', async ({ page, reader }) => {
   await reader.open({ blockBackgroundPagination: true });
   await page.locator('#viewer iframe').first().evaluate(frame => { frame.setAttribute('data-theme-probe', 'original'); });

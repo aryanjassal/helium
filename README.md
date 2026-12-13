@@ -157,10 +157,10 @@ assets.
 
 Tap the center of a page to show the page overview and toolbar. The bottom slider
 seeks by actual screen page; totals are recalculated for reading typography and
-viewport changes. While counting, the slider is disabled. Aa opens appearance
-settings and the Slide animation tab. Appearance and brightness preferences are saved globally in `user_preferences` and loaded
-before every book opens, including after restarting the app. Search, book navigation,
-and the visual settings overflow menu are placeholders.
+viewport changes. The slider stays disabled until the page count is ready.
+Tap a link in the book’s table of contents to jump to its chapter.
+Open Aa to adjust appearance, brightness and page animation. Helium saves
+these preferences globally and loads them before opening each book.
 
 <table>
   <tr>

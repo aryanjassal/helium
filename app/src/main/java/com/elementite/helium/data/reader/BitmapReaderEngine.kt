@@ -99,7 +99,7 @@ class BitmapReaderEngine(
         onTurnBegin = ::beginInteractiveTurn
         onTurnProgress = { progress -> curlView.setTurnProgress(progress) }
         onTurnRelease = ::releaseInteractiveTurn
-        onToggleControls = listener::onToggleControls
+        setOnClickListener { listener.onToggleControls() }
         onPageAction = { action ->
             if (action is PageAction.InternalLink && state == ReaderState.Idle) {
                 beginHrefReplacement(action.sourceSection, action.href)
@@ -120,10 +120,6 @@ class BitmapReaderEngine(
         onActivatePage = { page ->
             overviewFocusPage = page
             if (page != currentPageNumber) requestReplacement(page)
-        }
-        onRequestPages = { range ->
-            overviewFocusPage = (range.first + range.last) / 2
-            requestOverviewNeighborhood(overviewFocusPage)
         }
         onMotionChanged = { moving ->
             overviewMoving = moving
@@ -336,7 +332,7 @@ class BitmapReaderEngine(
         }
         val previousPromotion = promotedOverviewPage
         promotedOverviewPage = preview
-        if (preview != null) compositor.showPreviewDuringPromotion(preview)
+        if (preview != null) compositor.show(preview)
         else compositor.showBlankLoading(pageColor)
         promotionStartedAtNanos = if (preview != null) System.nanoTime() else 0L
         promotionTargetPage = if (preview != null) page else null

@@ -2,6 +2,7 @@ package com.elementite.helium.data.reader.bitmap
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.core.graphics.createBitmap
 import java.util.ArrayDeque
 
 class BitmapPool(private val maxRetained: Int = 2) {
@@ -26,7 +27,7 @@ class BitmapPool(private val maxRetained: Int = 2) {
             available.remove(reusable)
             return Buffer(reusable.bitmap, reusable.canvas, reused = true)
         }
-        return Bitmap.createBitmap(width, height, config).let {
+        return createBitmap(width, height, config).let {
             Buffer(it, Canvas(it), reused = false)
         }
     }

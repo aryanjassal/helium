@@ -153,6 +153,24 @@ class BitmapReaderIntegrationTest {
     }
 
     @Test
+    fun seekingDuringOverviewActivationKeepsTheNewPageSelected() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val actions = LinkedBlockingQueue<String>()
+        instrumentation.runOnMainSync {
+            val overview = BitmapOverviewView(instrumentation.targetContext)
+            overview.updateWindow(2, 10, emptyList())
+            overview.onActivatePage = { actions.offer("activate $it") }
+            overview.onSelectPage = { actions.offer("select $it") }
+            overview.onExit = { actions.offer("exit") }
+            assertTrue(overview.performClick())
+            overview.animateToPage(7)
+        }
+        assertEquals("select 7", actions.poll(5, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test
     fun blankLoadingUsesTheSelectedTheme() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -41,4 +41,6 @@
     <string name="loading_book">Loading book…</string>
     <string name="book_missing">This book is no longer in the library</string>
     <string name="epub_access_denied">Android did not grant access to the selected EPUB.</string>
+    <string name="reader_show_overview">Show page overview</string>
+    <string name="reader_open_page">Open page %1$d</string>
 </resources>

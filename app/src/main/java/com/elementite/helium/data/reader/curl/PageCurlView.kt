@@ -27,7 +27,7 @@ import kotlin.math.tan
 import com.elementite.helium.R
 
 /** Persistent, content-agnostic GPU surface for a Google Books style page turn. */
-class PageCurlView(
+class PageCurlView @JvmOverloads constructor(
     context: Context,
     onMissedFrames: (frameNanos: Long, missedFrames: Int) -> Unit = { _, _ -> },
 ) : GLSurfaceView(context) {
@@ -43,6 +43,7 @@ class PageCurlView(
         frameBudgetNanos = frameBudgetNanos,
         onMissedFrames = onMissedFrames,
     )
+    private var turnId = 0L
     private var progress = 0f
 
     init {
@@ -66,6 +67,7 @@ class PageCurlView(
         destinationLoading: Boolean = false,
     ): Boolean {
         if (source.isRecycled || destination.isRecycled) return false
+        turnId += 1
         progress = 0f
         pageRenderer.setPages(source, destination, forward, sourceLoading, destinationLoading)
         requestRender()
@@ -88,7 +90,10 @@ class PageCurlView(
         val target = if (commit) 1f else 0f
         val distance = abs(target - progress)
         val duration = (90 + distance * 160 - min(abs(velocityX) * 35, 70f)).toLong().coerceAtLeast(80)
-        pageRenderer.settle(progress, target, duration) {
+        val settlingTurn = turnId
+        pageRenderer.settle(progress, target, duration) finish@{
+            // The GL thread may have posted this callback before hide() or a new turn.
+            if (turnId != settlingTurn) return@finish
             progress = target
             finished(commit)
         }
@@ -96,6 +101,7 @@ class PageCurlView(
     }
 
     fun hide() {
+        turnId += 1
         pageRenderer.clearPages()
         requestRender()
     }
@@ -196,10 +202,6 @@ private class PageCurlRenderer(
         settleCallback = callback
     }
 
-    fun afterNextFrame(callback: () -> Unit) {
-        nextFrameCallback = callback
-    }
-
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -275,14 +277,16 @@ private class PageCurlRenderer(
         progress = settleFrom + (settleTo - settleFrom) * eased
         if (fraction >= 1f) {
             settleCallback = null
-            afterNextFrame(callback)
+            nextFrameCallback = callback
         }
     }
 
     @Synchronized private fun uploadPendingTextures() {
-        if (!textureDirty || pendingSource == null || pendingDestination == null) return
-        upload(textures[0], pendingSource!!)
-        upload(textures[1], pendingDestination!!)
+        if (!textureDirty) return
+        val source = pendingSource ?: return
+        val destination = pendingDestination ?: return
+        upload(textures[0], source)
+        upload(textures[1], destination)
         textureDirty = false
     }
 

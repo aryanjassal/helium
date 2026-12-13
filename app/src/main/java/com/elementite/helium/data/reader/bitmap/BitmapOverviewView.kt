@@ -9,6 +9,8 @@ import android.view.*
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.OverScroller
+import androidx.core.graphics.withRotation
+import androidx.core.graphics.withSave
 import com.elementite.helium.R
 import kotlin.math.*
 
@@ -38,7 +40,6 @@ class BitmapOverviewView(context: Context) : View(context) {
     private var flinging = false
     private var motionActive = false
     private var lastReportedCenterPage = 1
-    private var exitAfterSettlement = false
     private var transition: ValueAnimator? = null
     private var transitionProgress = 1f
     private var transitionPage = 1
@@ -46,7 +47,6 @@ class BitmapOverviewView(context: Context) : View(context) {
     private var pageBackground = Color.WHITE
     var onSelectPage: ((Int) -> Unit)? = null
     var onActivatePage: ((Int) -> Unit)? = null
-    var onRequestPages: ((IntRange) -> Unit)? = null
     var onMotionChanged: ((Boolean) -> Unit)? = null
     var onCenteredPageChanged: ((Int) -> Unit)? = null
     var onExit: (() -> Unit)? = null
@@ -54,10 +54,13 @@ class BitmapOverviewView(context: Context) : View(context) {
     init {
         scroller.setFriction(ViewConfiguration.getScrollFriction() * FLING_FRICTION_MULTIPLIER)
         visibility = GONE
+        isClickable = true
     }
 
     fun show(current: Int, total: Int, pages: Collection<RenderedPage>, background: Int, pageColor: Int) {
-        setBackgroundColor(background); pageBackground = pageColor; updateWindow(current, total, pages)
+        setBackgroundColor(background)
+        pageBackground = pageColor
+        updateWindow(current, total, pages)
         lastReportedCenterPage = current.coerceIn(first, last)
         transitionPage = current
         visibility = VISIBLE
@@ -69,13 +72,19 @@ class BitmapOverviewView(context: Context) : View(context) {
         first = 1
         last = total
         cards = pages.associateBy(RenderedPage::pageNumber)
-        if (!motionActive) position = current.coerceIn(first, last).toFloat()
-        requestVisible(); invalidate()
+        if (!motionActive) {
+            position = current.coerceIn(first, last).toFloat()
+            val page = position.roundToInt()
+            contentDescription = context.getString(R.string.reader_open_page, page)
+            onSelectPage?.invoke(page)
+        }
+        invalidate()
     }
 
     fun updatePage(page: RenderedPage) {
         if (page.pageNumber in first..last) {
-            cards = cards + (page.pageNumber to page); invalidate()
+            cards = cards + (page.pageNumber to page)
+            invalidate()
         }
     }
 
@@ -106,7 +115,6 @@ class BitmapOverviewView(context: Context) : View(context) {
         velocity = null
         dragged = false
         downInterruptedMotion = false
-        exitAfterSettlement = false
         endMotion()
         transitionPage = position.roundToInt()
         animateTransition(transitionProgress, 0f, 200L) {
@@ -146,25 +154,24 @@ class BitmapOverviewView(context: Context) : View(context) {
                 canvas.drawRoundRect(shadowBounds, 12f * progress, 12f * progress, shadow)
             }
             paint.alpha = 255
-            canvas.save(); clip.reset(); clip.addRoundRect(
-                bounds,
-                12f * progress,
-                12f * progress,
-                Path.Direction.CW
-            ); canvas.clipPath(clip)
-            val page = cards[number]
-            paint.color = page?.backgroundColor ?: pageBackground
-            canvas.drawRect(bounds, paint)
-            if (page != null && !page.bitmap.isRecycled) {
-                canvas.drawBitmap(page.bitmap, null, bounds, paint)
-            } else {
-                hasVisibleLoader = true
-                drawSpinner(canvas, bounds)
+            clip.reset()
+            clip.addRoundRect(bounds, 12f * progress, 12f * progress, Path.Direction.CW)
+            canvas.withSave {
+                clipPath(clip)
+                val page = cards[number]
+                paint.color = page?.backgroundColor ?: pageBackground
+                drawRect(bounds, paint)
+                if (page != null && !page.bitmap.isRecycled) {
+                    drawBitmap(page.bitmap, null, bounds, paint)
+                } else {
+                    hasVisibleLoader = true
+                    drawSpinner(canvas, bounds)
+                }
             }
-            canvas.restore()
         }
         if (hasVisibleLoader) {
-            spinnerAngle = (spinnerAngle + 4f) % 360f; postInvalidateOnAnimation()
+            spinnerAngle = (spinnerAngle + 4f) % 360f
+            postInvalidateOnAnimation()
         }
         paint.alpha = 255
     }
@@ -174,10 +181,16 @@ class BitmapOverviewView(context: Context) : View(context) {
         val x = card.centerX()
         val y = card.centerY()
         spinnerBounds.set(x - s / 2, y - s / 2, x + s / 2, y + s / 2)
-        canvas.save()
-        canvas.rotate(spinnerAngle, x, y)
-        canvas.drawBitmap(spinner, null, spinnerBounds, paint)
-        canvas.restore()
+        canvas.withRotation(spinnerAngle, x, y) {
+            drawBitmap(spinner, null, spinnerBounds, paint)
+        }
+    }
+
+    override fun performClick(): Boolean {
+        if (!isEnabled || transition?.isRunning == true) return false
+        super.performClick()
+        settleTo(position.roundToInt(), activate = true)
+        return true
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -187,12 +200,19 @@ class BitmapOverviewView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downInterruptedMotion = flinging || settling?.isRunning == true
-                cancelSettlement(); exitAfterSettlement = false; beginMotion(); downX = event.x; downPosition = position; dragged =
-                    false; velocity?.recycle(); velocity = VelocityTracker.obtain().also { it.addMovement(event) }
+                cancelSettlement()
+                beginMotion()
+                downX = event.x
+                downPosition = position
+                dragged = false
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain().also { it.addMovement(event) }
             }
 
             MotionEvent.ACTION_MOVE -> {
-                velocity?.addMovement(event); dragged = dragged || abs(event.x - downX) > slop; if (dragged) {
+                velocity?.addMovement(event)
+                if (abs(event.x - downX) > slop) dragged = true
+                if (dragged) {
                     val spacing = width * .74f * DRAG_RESISTANCE
                     position = (downPosition - (event.x - downX) / spacing).coerceIn(
                         first.toFloat(),
@@ -204,7 +224,8 @@ class BitmapOverviewView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP -> {
-                velocity?.addMovement(event); velocity?.computeCurrentVelocity(1000)
+                velocity?.addMovement(event)
+                velocity?.computeCurrentVelocity(1000)
                 val xVelocity = velocity?.xVelocity ?: 0f
                 if (!dragged) {
                     if (downInterruptedMotion) {
@@ -213,22 +234,27 @@ class BitmapOverviewView(context: Context) : View(context) {
                         // require a separate stationary tap before exiting.
                         settleTo(position.roundToInt().coerceIn(first, last))
                     } else {
-                        exitAfterSettlement = true
-                        settleTo(pageAt(event.x))
+                        val target = pageAt(event.x)
+                        if (target == position.roundToInt()) performClick()
+                        else settleTo(target, activate = true)
                     }
                 } else if (abs(xVelocity) >= minimumFlingVelocity) {
                     startFling(xVelocity)
                 } else settleTo(position.roundToInt())
-                velocity?.recycle(); velocity = null
+                velocity?.recycle()
+                velocity = null
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                settleTo(position.roundToInt()); velocity?.recycle(); velocity = null
+                settleTo(position.roundToInt())
+                velocity?.recycle()
+                velocity = null
             }
-        }; return true
+        }
+        return true
     }
 
-    private fun settleTo(page: Int) {
+    private fun settleTo(page: Int, activate: Boolean = false) {
         cancelSettlement()
         beginMotion()
         val animator = ValueAnimator.ofFloat(position, page.toFloat()).apply {
@@ -245,14 +271,11 @@ class BitmapOverviewView(context: Context) : View(context) {
                         settling = null
                         position = page.toFloat()
                         dragged = false
-                        requestVisible()
-                        if (exitAfterSettlement) onActivatePage?.invoke(page)
+                        contentDescription = context.getString(R.string.reader_open_page, page)
+                        if (activate) onActivatePage?.invoke(page)
                         else onSelectPage?.invoke(page)
                         endMotion()
-                        if (exitAfterSettlement) {
-                            exitAfterSettlement = false
-                            onExit?.invoke()
-                        }
+                        if (activate) onExit?.invoke()
                     }
                 }
             })
@@ -329,7 +352,10 @@ class BitmapOverviewView(context: Context) : View(context) {
         val animator = ValueAnimator.ofFloat(from, to).apply {
             duration = durationMs
             interpolator = DecelerateInterpolator()
-            addUpdateListener { transitionProgress = it.animatedValue as Float; invalidate() }
+            addUpdateListener {
+                transitionProgress = it.animatedValue as Float
+                invalidate()
+            }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     if (transition === animation) finished?.invoke()
@@ -338,10 +364,6 @@ class BitmapOverviewView(context: Context) : View(context) {
         }
         transition = animator
         animator.start()
-    }
-
-    private fun requestVisible() {
-        val c = position.roundToInt(); onRequestPages?.invoke((c - 2).coerceAtLeast(first)..(c + 2).coerceAtMost(last))
     }
 
     private fun pageAt(x: Float): Int {

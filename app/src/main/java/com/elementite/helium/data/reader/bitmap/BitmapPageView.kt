@@ -14,6 +14,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.VelocityTracker
 import android.content.pm.ApplicationInfo
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withRotation
 import kotlin.math.abs
 import com.elementite.helium.R
 
@@ -21,6 +23,8 @@ class BitmapPageView(context: Context) : View(context) {
     private val showActionRegions = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val pageBounds = Rect()
+    private val spinnerBounds = RectF()
+    private val actionBounds = RectF()
     private val spinnerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val actionRegionFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.MAGENTA
@@ -43,7 +47,6 @@ class BitmapPageView(context: Context) : View(context) {
     var onTurnBegin: ((TurnDirection) -> Boolean)? = null
     var onTurnProgress: ((Float) -> Unit)? = null
     var onTurnRelease: ((Boolean, Float) -> Unit)? = null
-    var onToggleControls: (() -> Unit)? = null
     var onPageAction: ((PageAction) -> Unit)? = null
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var pointerId = MotionEvent.INVALID_POINTER_ID
@@ -57,21 +60,14 @@ class BitmapPageView(context: Context) : View(context) {
     private var velocityTracker: VelocityTracker? = null
     private val minimumFlingVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
 
+    init {
+        contentDescription = context.getString(R.string.reader_show_overview)
+    }
+
     fun show(page: RenderedPage) {
         this.page = page
         setTargetLoading(false)
         setBackgroundColor(page.backgroundColor)
-        invalidate()
-    }
-
-    /** Keep a cheap overview rendering visible while its reading-quality replacement is prepared. */
-    fun showPreviewDuringPromotion(page: RenderedPage) {
-        this.page = page
-        setBackgroundColor(page.backgroundColor)
-        // The preview is already meaningful content. Promoting its quality is
-        // deliberately silent so a spinner does not call attention to a swap
-        // that is otherwise visually imperceptible.
-        setTargetLoading(false)
         invalidate()
     }
 
@@ -128,7 +124,7 @@ class BitmapPageView(context: Context) : View(context) {
         }
     }
 
-    /** Freeze the page and loader into one curl texture so they turn away together. */
+    /** The curl renderer draws the animated spinner over this solid background. */
     fun snapshotWithLoader(): Bitmap? {
         val visiblePage = page ?: return null
         if (!loadingTarget) return null
@@ -138,7 +134,7 @@ class BitmapPageView(context: Context) : View(context) {
     fun createLoadingBitmap(): Bitmap? = page?.let(::createLoadingBitmap)
 
     private fun createLoadingBitmap(visiblePage: RenderedPage): Bitmap {
-        return Bitmap.createBitmap(
+        return createBitmap(
             visiblePage.bitmap.width,
             visiblePage.bitmap.height,
             Bitmap.Config.ARGB_8888,
@@ -150,16 +146,20 @@ class BitmapPageView(context: Context) : View(context) {
 
     private fun drawSpinner(canvas: Canvas, canvasWidth: Int, canvasHeight: Int) {
         val size = 36f * resources.displayMetrics.density
-        val bounds = RectF(
+        spinnerBounds.set(
             canvasWidth / 2f - size / 2f,
             canvasHeight / 2f - size / 2f,
             canvasWidth / 2f + size / 2f,
             canvasHeight / 2f + size / 2f,
         )
-        canvas.save()
-        canvas.rotate(loadingAngle, canvasWidth / 2f, canvasHeight / 2f)
-        canvas.drawBitmap(spinnerBitmap, null, bounds, spinnerPaint)
-        canvas.restore()
+        canvas.withRotation(loadingAngle, canvasWidth / 2f, canvasHeight / 2f) {
+            drawBitmap(spinnerBitmap, null, spinnerBounds, spinnerPaint)
+        }
+    }
+
+    override fun performClick(): Boolean {
+        if (!isEnabled || turnActive) return false
+        return super.performClick()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -187,12 +187,8 @@ class BitmapPageView(context: Context) : View(context) {
                     if (abs(deltaX) > touchSlop || abs(deltaY) > touchSlop) tapEligible = false
                     if (!turnActive && abs(deltaX) > touchSlop && abs(deltaX) > abs(deltaY)) {
                         val candidate = if (deltaX < 0) TurnDirection.FORWARD else TurnDirection.BACKWARD
-                        if (onTurnBegin?.invoke(candidate) == true) {
-                            swipeDirection = candidate
-                            turnActive = true
-                        } else {
-                            swipeDirection = candidate
-                        }
+                        swipeDirection = candidate
+                        turnActive = onTurnBegin?.invoke(candidate) == true
                     }
                     if (turnActive) {
                         val directedDistance = when (swipeDirection) {
@@ -206,6 +202,7 @@ class BitmapPageView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                pointerId = MotionEvent.INVALID_POINTER_ID
                 tapEligible = false
                 swipeDirection = null
                 if (turnActive) onTurnRelease?.invoke(false, 0f)
@@ -219,6 +216,7 @@ class BitmapPageView(context: Context) : View(context) {
                 velocityTracker?.addMovement(event)
                 velocityTracker?.computeCurrentVelocity(1000)
                 val velocityX = velocityTracker?.xVelocity ?: 0f
+                val direction = swipeDirection
                 if (event.getPointerId(0) == pointerId && turnActive) {
                     val deltaX = event.x - downX
                     val distance = when (swipeDirection) {
@@ -234,8 +232,8 @@ class BitmapPageView(context: Context) : View(context) {
                             null -> false
                         }
                     onTurnRelease?.invoke(commitByDistance || commitByFling, velocityX)
-                } else if (event.getPointerId(0) == pointerId && swipeDirection != null) {
-                    onNavigate?.invoke(swipeDirection!!)
+                } else if (event.getPointerId(0) == pointerId && direction != null) {
+                    onNavigate?.invoke(direction)
                 } else if (tapEligible && event.getPointerId(0) == pointerId) {
                     val action = actionAt(event.x, event.y)
                         ?.takeIf { page?.id == downPageId && it == downAction }
@@ -245,7 +243,7 @@ class BitmapPageView(context: Context) : View(context) {
                         when {
                             event.x < width / 3f -> onNavigate?.invoke(TurnDirection.BACKWARD)
                             event.x > width * 2f / 3f -> onNavigate?.invoke(TurnDirection.FORWARD)
-                            else -> onToggleControls?.invoke()
+                            else -> performClick()
                         }
                     }
                 }
@@ -281,14 +279,14 @@ class BitmapPageView(context: Context) : View(context) {
         val scaleX = width.toFloat() / content.width()
         val scaleY = height.toFloat() / content.height()
         for (region in current.semantics.actions) {
-            val bounds = RectF(
+            actionBounds.set(
                 (region.bounds.left - content.left) * scaleX,
                 (region.bounds.top - content.top) * scaleY,
                 (region.bounds.right - content.left) * scaleX,
                 (region.bounds.bottom - content.top) * scaleY,
             )
-            canvas.drawRect(bounds, actionRegionFillPaint)
-            canvas.drawRect(bounds, actionRegionStrokePaint)
+            canvas.drawRect(actionBounds, actionRegionFillPaint)
+            canvas.drawRect(actionBounds, actionRegionStrokePaint)
         }
     }
 

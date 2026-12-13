@@ -163,8 +163,10 @@ export class ReaderViewport {
     this.generation += 1;
     update();
     for (const slot of [this.initialSlot, this.bitmapSlot]) {
-      const document = slot?.shell.querySelector('iframe')?.contentDocument;
-      if (document) this.publication.repaint?.(document);
+      // A prefetch frame can have a document but no root while srcdoc loads.
+      if (!slot?.page) continue;
+      const document = slot.shell.querySelector('iframe')?.contentDocument;
+      if (document?.documentElement) this.publication.repaint?.(document);
     }
     this.setState('ready');
   }
