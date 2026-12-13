@@ -14,7 +14,7 @@ import androidx.room3.RoomDatabase
         UserPreferencesEntity::class,
         ImportQueueEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class HeliumDatabase : RoomDatabase() {

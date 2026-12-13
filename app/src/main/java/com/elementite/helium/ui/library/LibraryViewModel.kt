@@ -71,7 +71,7 @@ class LibraryViewModel(
     val uiState: StateFlow<LibraryUiState> = combine(
         repository.books, controls, queueUi, messageUi
     ) { books, controls, queue, message ->
-        val titleComparator = compareBy<Book> { it.title.lowercase() }
+        val titleComparator = naturalComparator<Book> { it.title }
             .let { if (controls.sort == LibrarySort.TITLE_ASCENDING) it else it.reversed() }
         val allStatusBooks = books.filter { controls.allBookStatuses.isEmpty() || it.status in controls.allBookStatuses }
         val seriesStatusBooks = books.filter { controls.seriesDetailStatuses.isEmpty() || it.status in controls.seriesDetailStatuses }
@@ -85,7 +85,7 @@ class LibraryViewModel(
                 .groupBy({ it.first }, { it.second })
                 .map { (name, members) ->
                     LibraryEntry.SeriesEntry(LibrarySeriesGroup(name, members.distinctBy { it.id }))
-                }.sortedBy { it.series.name.lowercase() }
+                }.sortedWith(naturalComparator { it.series.name })
                 .let { if (controls.sort == LibrarySort.TITLE_ASCENDING) it else it.reversed() }
         val entries = when {
             controls.grouping == LibraryGrouping.ALL_BOOKS -> allBookEntries

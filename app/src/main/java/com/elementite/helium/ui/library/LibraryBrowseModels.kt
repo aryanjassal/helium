@@ -12,7 +12,7 @@ data class LibrarySeriesGroup(val name: String, val books: List<Book>) {
             compareBy<Book> { book ->
                 book.series.firstOrNull { it.name.equals(name, ignoreCase = true) }?.position
                     ?: Double.MAX_VALUE
-            }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            }.thenComparator { left, right -> naturalCompare(left.title, right.title) }
         )
 }
 
@@ -38,9 +38,62 @@ internal fun searchBooks(books: List<Book>, query: String): List<Book> {
             addAll(book.series.map { it.name })
         }.map(String::lowercase)
         book to candidates.minOf { fuzzyScore(it, needle) }
-    }.sortedWith(compareBy<Pair<Book, Int>> { it.second }.thenBy { it.first.title.lowercase() })
+    }.sortedWith(
+        compareBy<Pair<Book, Int>> { it.second }
+            .thenComparator { left, right -> naturalCompare(left.first.title, right.first.title) }
+    )
         .take(10)
         .map { it.first }
+}
+
+/** Compare digit runs as numbers so Volume 2 is ordered before Volume 10. */
+internal fun naturalCompare(left: String, right: String): Int {
+    var leftIndex = 0
+    var rightIndex = 0
+    while (leftIndex < left.length && rightIndex < right.length) {
+        val leftDigit = left[leftIndex] in '0'..'9'
+        val rightDigit = right[rightIndex] in '0'..'9'
+        if (leftDigit && rightDigit) {
+            val leftEnd = left.runEnd(leftIndex)
+            val rightEnd = right.runEnd(rightIndex)
+            val leftNumber = left.significantDigitStart(leftIndex, leftEnd)
+            val rightNumber = right.significantDigitStart(rightIndex, rightEnd)
+            val lengthComparison = (leftEnd - leftNumber).compareTo(rightEnd - rightNumber)
+            if (lengthComparison != 0) return lengthComparison
+            for (offset in 0 until leftEnd - leftNumber) {
+                val digitComparison = left[leftNumber + offset].compareTo(right[rightNumber + offset])
+                if (digitComparison != 0) return digitComparison
+            }
+            val runLengthComparison = (leftEnd - leftIndex).compareTo(rightEnd - rightIndex)
+            if (runLengthComparison != 0) return runLengthComparison
+            leftIndex = leftEnd
+            rightIndex = rightEnd
+            continue
+        }
+
+        val characterComparison = left[leftIndex].lowercaseChar()
+            .compareTo(right[rightIndex].lowercaseChar())
+        if (characterComparison != 0) return characterComparison
+        leftIndex += 1
+        rightIndex += 1
+    }
+    val lengthComparison = (left.length - leftIndex).compareTo(right.length - rightIndex)
+    return if (lengthComparison != 0) lengthComparison else left.compareTo(right)
+}
+
+internal fun <T> naturalComparator(selector: (T) -> String): Comparator<T> =
+    Comparator { left, right -> naturalCompare(selector(left), selector(right)) }
+
+private fun String.runEnd(start: Int): Int {
+    var end = start
+    while (end < length && this[end] in '0'..'9') end += 1
+    return end
+}
+
+private fun String.significantDigitStart(start: Int, end: Int): Int {
+    var significant = start
+    while (significant < end - 1 && this[significant] == '0') significant += 1
+    return significant
 }
 
 private fun fuzzyScore(value: String, query: String): Int = when {

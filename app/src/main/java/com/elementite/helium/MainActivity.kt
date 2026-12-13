@@ -1,5 +1,6 @@
 package com.elementite.helium
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -34,6 +35,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ComponentActivity's override is the correct activity-level interception point
+    // for held hardware volume keys despite the androidx restricted-api annotation.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val handler = volumeHandler
         if (handler != null && isVolumeKey(event.keyCode)) {

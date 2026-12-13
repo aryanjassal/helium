@@ -1,5 +1,5 @@
 import ePub from '@likecoin/epub-ts';
-import { errorCode } from './errors';
+import { errorCode } from '../shared/errors';
 
 /**
  * Renders and exports the cover image of an EPUB as a base64 string

@@ -59,7 +59,7 @@ class ReaderViewModel(
     }
 
     fun updateLocation(locator: String, progress: Double) {
-        mutableUiState.value = mutableUiState.value.copy(progress = progress.coerceIn(0.0, 1.0))
+        mutableUiState.value = mutableUiState.value.copy(progress = progress.coerceIn(0.0, 1.0), error = null)
         viewModelScope.launch {
             repository.updateReadingProgress(bookId, locator, progress)
         }

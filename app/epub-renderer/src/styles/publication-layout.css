@@ -22,6 +22,7 @@ body {
   column-width: calc(var(--reader-width) - var(--book-gutter) - var(--book-gutter)) !important;
   column-gap: calc(var(--book-gutter) + var(--book-gutter)) !important;
   column-fill: auto !important;
+  overflow-wrap: anywhere;
   transform-origin: top left;
   transition: none;
   -webkit-user-select: text;

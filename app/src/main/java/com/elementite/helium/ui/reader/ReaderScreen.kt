@@ -36,10 +36,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
-import com.elementite.helium.data.reader.EpubReaderEngine
+import com.elementite.helium.data.reader.BitmapReaderEngine
+import com.elementite.helium.data.reader.ReaderEngineListener
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.net.toUri
+import androidx.core.graphics.toColorInt
 import com.elementite.helium.model.ReadingSettings
 import com.elementite.helium.R
 import com.elementite.helium.ui.components.CoverLoadState
@@ -80,7 +82,8 @@ fun ReaderScreen(
     val backgroundColor = initialTheme.background
     val foregroundColor = initialTheme.foreground
     val accentColor = MaterialTheme.colorScheme.primary.toCssHex()
-    var rendererReady by remember(book.id, backgroundColor, foregroundColor, accentColor) {
+    val overviewBackgroundColor = MaterialTheme.colorScheme.background.toArgb()
+    var rendererReady by remember(book.id, backgroundColor, foregroundColor, accentColor, overviewBackgroundColor) {
         mutableStateOf(false)
     }
     var controlsVisible by remember(book.id) { mutableStateOf(false) }
@@ -110,30 +113,34 @@ fun ReaderScreen(
         else controller.hide(WindowInsetsCompat.Type.systemBars())
     }
     val engine = remember(book.id, backgroundColor, foregroundColor, accentColor) {
-        EpubReaderEngine(
+        val listener = object : ReaderEngineListener {
+            override fun onPagination(current: Int, total: Int) {
+                currentPage = current
+                totalPages = total
+            }
+            override fun onReady() {
+                rendererReady = true
+                onReady()
+            }
+            override fun onRelocated(locator: String, progress: Double) =
+                onRelocated(locator, progress)
+            override fun onToggleControls() {
+                controlsVisible = !controlsVisible
+            }
+            override fun onError(message: String) = onError(message)
+        }
+        BitmapReaderEngine(
             context = context,
             sourceUri = book.sourceUri.toUri(),
+            contentHash = book.contentHash,
             locator = book.locator,
+            initialProgress = book.progress,
             backgroundColor = backgroundColor,
             foregroundColor = foregroundColor,
             accentColor = accentColor,
+            overviewBackgroundColor = overviewBackgroundColor,
             initialStyle = settings.rendererJson(),
-            listener = object : EpubReaderEngine.Listener {
-                override fun onPagination(current: Int, total: Int) {
-                    currentPage = current
-                    totalPages = total
-                }
-                override fun onReady() {
-                    rendererReady = true
-                    onReady()
-                }
-                override fun onRelocated(locator: String, progress: Double) =
-                    onRelocated(locator, progress)
-                override fun onToggleControls() {
-                    controlsVisible = !controlsVisible
-                }
-                override fun onError(message: String) = onError(message)
-            }
+            listener = listener,
         )
     }
     DisposableEffect(engine) {
@@ -151,6 +158,9 @@ fun ReaderScreen(
     androidx.compose.runtime.LaunchedEffect(engine, rendererReady, styleJson) {
         if (rendererReady) engine.setReadingStyle(styleJson)
     }
+    androidx.compose.runtime.LaunchedEffect(engine, rendererReady, settings.pageAnimation) {
+        if (rendererReady) engine.setPageAnimation(settings.pageAnimation.name.lowercase())
+    }
     DisposableEffect(view, settings.brightness) {
         val window = view.context.findActivity()?.window
         val original = window?.attributes?.screenBrightness
@@ -166,9 +176,14 @@ fun ReaderScreen(
 
     val cover = rememberBookCover(book)
 
-    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val readerSurroundColor = if (controlsVisible) {
+        MaterialTheme.colorScheme.background
+    } else {
+        Color(settings.theme.background.toColorInt())
+    }
+    Box(modifier = modifier.fillMaxSize().background(readerSurroundColor)) {
         AndroidView(
-            factory = { engine.webView },
+            factory = { engine.view },
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.displayCutout)

@@ -34,13 +34,12 @@ Add those rules here without changing the renderer TypeScript.
 - **book.css**: book typography and colors, injected into each chapter iframe.
 - **publication-layout.css**: column pagination, viewport sizing, and media limits,
   injected after book.css. Keep layout rules separate from appearance changes.
-- **reader.css**: outer document, carousel track, and iframe boxes. Loaded normally
+- **reader.css**: outer document, snapshot surface, and iframe boxes. Loaded normally
   by index.html; it does not style the contents of the iframes.
-- **blank-page.css**: transparent empty iframe at book boundaries.
 
 TypeScript supplies `--reader-width`, `--reader-height`, and the theme variables
 on the relevant document root. Iframe documents do not inherit parent variables.
-Calculated page offsets and animation transforms remain in TypeScript.
+Chapter offsets are applied in TypeScript; visible transitions belong to Android.
 
 Iframe styles use Vite's `?raw` imports and are installed before fonts/images are
 awaited and pages are measured. They are bundled strings at runtime, but normal
